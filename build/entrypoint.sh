@@ -51,7 +51,7 @@ if mkdir "$LOCKDIR" 2>/dev/null; then
   /home/steam/steamcmd/steamcmd.sh \
     +force_install_dir "$(pwd)" \
     +login anonymous \
-    +app_update 258550 validate \
+    +app_update 258550 -beta "${STEAM_BETA_BRANCH:-public}" validate \
     +quit
 
   # [Fix] Error! App '258550' state is 0x6 after update job.
@@ -72,7 +72,11 @@ cd "$ORIGINAL_DIR"
 
 trap "curl -sS -X POST http://$ADMIN_CONTAINER_NAME:8000/docker/restart" SIGTERM SIGINT
 
-./carbon.sh -batchmode \
+if [[ ${STEAM_BETA_BRANCH:-} == public ]]; then
+  source ./carbon/tools/environment.sh
+fi
+
+./RustDedicated -batchmode \
   +server.seed $SERVER_SEED \
 \
   +server.port $SERVER_PORT \
@@ -81,8 +85,6 @@ trap "curl -sS -X POST http://$ADMIN_CONTAINER_NAME:8000/docker/restart" SIGTERM
 \
   +rcon.password ZxAKvf4zh7U3P1Pxxv70qjsRhHA3TK \
   +rcon.port 28016 \
-\
-  "$@" \
 \
   -logfile "$SERVER_LOGS_FILE" 2>&1 \
 \

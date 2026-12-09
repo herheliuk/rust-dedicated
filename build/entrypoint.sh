@@ -72,7 +72,7 @@ cd "$ORIGINAL_DIR"
 
 trap "curl -sS -X POST http://$ADMIN_CONTAINER_NAME:8000/docker/restart" SIGTERM SIGINT
 
-if [[ ${STEAM_BETA_BRANCH:-} == public ]]; then
+if [[ ${STEAM_BETA_BRANCH:-public} == public ]]; then
   source ./carbon/tools/environment.sh
 fi
 

@@ -70,13 +70,12 @@ cd "$ORIGINAL_DIR"
 
 # Run
 
+curl -fL https://github.com/CarbonCommunity/Carbon/releases/download/edge_3.0_build/Carbon.Linux.Minimal.Ferrite.Vanilla.tar.gz \
+  | tar -xz
+
 trap "curl -sS -X POST http://$ADMIN_CONTAINER_NAME:8000/docker/restart" SIGTERM SIGINT
 
-if [[ ${STEAM_BETA_BRANCH:-public} == public ]]; then
-  source ./carbon/tools/environment.sh
-fi
-
-./RustDedicated -batchmode \
+./RustCarbonDedicated -batchmode \
   +server.seed $SERVER_SEED \
 \
   +server.port $SERVER_PORT \

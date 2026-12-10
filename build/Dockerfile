@@ -11,11 +11,8 @@ RUN mkdir -p /home/steam/rustserver/server/my_server_identity/cfg \
 
 WORKDIR /home/steam/rustserver
 
-RUN curl -fL https://github.com/CarbonCommunity/Carbon/releases/download/production_build/Carbon.Linux.Release.tar.gz \
-    | tar -xz
-
 COPY --chown=steam:steam . .
 
-RUN chmod +x *.sh
+RUN chmod +x entrypoint.sh
 
 ENTRYPOINT ["./entrypoint.sh"]

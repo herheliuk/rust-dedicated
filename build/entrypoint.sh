@@ -85,6 +85,8 @@ else
   exit 0
 fi
 
+chmod +x "$launcher"
+
 "$launcher" -batchmode \
   +server.seed $SERVER_SEED \
 \

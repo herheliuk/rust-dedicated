@@ -70,11 +70,22 @@ cd "$ORIGINAL_DIR"
 
 # Run
 
-curl -fL -- "$CARBON_URL" | tar -xz
+trap 'curl -fsS -X POST "http://${ADMIN_CONTAINER_NAME}:8000/docker/restart" || :' EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
 
-trap "curl -sS -X POST http://$ADMIN_CONTAINER_NAME:8000/docker/restart" SIGTERM SIGINT
+curl -fL -- "${CARBON_URL:-https://github.com/CarbonCommunity/Carbon/releases/download/production_build/Carbon.Linux.Release.tar.gz}" \
+  | tar -xz
 
-./RustCarbonDedicated -batchmode \
+if [ -f ./RustCarbonDedicated ]; then
+  launcher=./RustCarbonDedicated
+elif [ -f ./carbon.sh ]; then
+  launcher=./carbon.sh
+else
+  exit 0
+fi
+
+"$launcher" -batchmode \
   +server.seed $SERVER_SEED \
 \
   +server.port $SERVER_PORT \

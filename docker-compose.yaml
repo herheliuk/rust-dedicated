@@ -8,6 +8,7 @@ services:
     environment:
       ADMIN_CONTAINER_NAME: $ADMIN_CONTAINER_NAME
       STEAM_BETA_BRANCH: ${STEAM_BETA_BRANCH:-public}
+      CARBON_URL: $CARBON_URL
       
       SERVER_PORT: $SERVER_PORT
       QUERY_PORT: $QUERY_PORT

@@ -57,9 +57,17 @@ if mkdir "$LOCKDIR" 2>/dev/null; then
   # [Fix] Error! App '258550' state is 0x6 after update job.
   rm -rf steamapps/* "$LOCKDIR"
 else
-  echo "Waiting for the other container to download the update..."
+  echo "Waiting up to one hour for the other container to download the update..."
+  WAIT_START=$SECONDS
+  UPDATE_TIMED_OUT=0
 
   while [ -d "$LOCKDIR" ]; do
+    if (( SECONDS - WAIT_START >= 3600 )); then
+      UPDATE_TIMED_OUT=1
+      echo "Timed out waiting for the update; starting with the existing server files."
+      rm -rf steamapps/* "$LOCKDIR"
+      break
+    fi
     sleep 1
   done
 fi
@@ -74,15 +82,8 @@ trap 'curl -fsS -X POST "http://${ADMIN_CONTAINER_NAME}:8000/docker/restart" || 
 trap 'exit 130' INT
 trap 'exit 143' TERM
 
-CARBON_URL="${CARBON_URL:-https://github.com/CarbonCommunity/Carbon/releases/download/production_build/Carbon.Linux.Release.tar.gz}"
-CARBON_LINK_FILE=./carbon/last_installed_url.txt
-mkdir -p ./carbon
-
-if [ ! -f "$CARBON_LINK_FILE" ] || [ "$(cat "$CARBON_LINK_FILE")" != "$CARBON_URL" ]; then
-  set -o pipefail
-  curl -fL -- "$CARBON_URL" | tar -xz
-  printf '%s' "$CARBON_URL" > "$CARBON_LINK_FILE"
-fi
+curl -fL -- "${CARBON_URL:-https://github.com/CarbonCommunity/Carbon/releases/download/production_build/Carbon.Linux.Release.tar.gz}" \
+  | tar -xz
 
 if [ -f ./RustCarbonDedicated ]; then
   launcher=./RustCarbonDedicated

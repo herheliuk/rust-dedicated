@@ -74,8 +74,15 @@ trap 'curl -fsS -X POST "http://${ADMIN_CONTAINER_NAME}:8000/docker/restart" || 
 trap 'exit 130' INT
 trap 'exit 143' TERM
 
-curl -fL -- "${CARBON_URL:-https://github.com/CarbonCommunity/Carbon/releases/download/production_build/Carbon.Linux.Release.tar.gz}" \
-  | tar -xz
+CARBON_URL="${CARBON_URL:-https://github.com/CarbonCommunity/Carbon/releases/download/production_build/Carbon.Linux.Release.tar.gz}"
+CARBON_LINK_FILE=./carbon/last_installed_url.txt
+mkdir -p ./carbon
+
+if [ ! -f "$CARBON_LINK_FILE" ] || [ "$(cat "$CARBON_LINK_FILE")" != "$CARBON_URL" ]; then
+  set -o pipefail
+  curl -fL -- "$CARBON_URL" | tar -xz
+  printf '%s' "$CARBON_URL" > "$CARBON_LINK_FILE"
+fi
 
 if [ -f ./RustCarbonDedicated ]; then
   launcher=./RustCarbonDedicated

@@ -49,18 +49,34 @@ cd "$UPDATE_DIR"
 
 LOCKDIR="updating.lock"
 
-if mkdir "$LOCKDIR" 2>/dev/null; then
-  trap 'rm -rf "$LOCKDIR"' EXIT INT TERM
+trap 'exit 130' INT
+trap 'exit 143' TERM
 
-  # Try to Update
-  /home/steam/steamcmd/steamcmd.sh \
+if mkdir "$LOCKDIR" 2>/dev/null; then
+  trap 'rm -rf "$LOCKDIR"' EXIT
+
+  # [Fix] Error! App '258550' state is 0x6 after update job.
+  rm -rf steamapps/*
+
+  bash -c 'bash /home/steam/steamcmd/steamcmd.sh "$@"' steam-update \
     +force_install_dir "$(pwd)" \
     +login anonymous \
     +app_update "$STEAM_APP_ID" -beta "$STEAM_BETA_BRANCH" validate \
-    +quit
+    +quit 2>&1 | {
+      while IFS= read -r line || [ -n "$line" ]; do
+        printf '%s\n' "$line"
+        case "$line" in
+          Success!*)
+            rmdir "$LOCKDIR" 2>/dev/null || :
+            exec cat # Keep forwarding output until Steam exits.
+            ;;
+        esac
+      done
+      rmdir "$LOCKDIR" 2>/dev/null || :
+    } &
 
-  # [Fix] Error! App '258550' state is 0x6 after update job.
-  rm -rf steamapps/* "$LOCKDIR"
+  while [ -d "$LOCKDIR" ]; do sleep 0.1; done
+  trap - EXIT
 else
   echo "Waiting up to one hour for the other container to download the update..."
   WAIT_START=$SECONDS
@@ -70,7 +86,7 @@ else
     if (( SECONDS - WAIT_START >= 3600 )); then
       UPDATE_TIMED_OUT=1
       echo "Timed out waiting for the update; starting with the existing server files."
-      rm -rf steamapps/* "$LOCKDIR"
+      rm -rf "$LOCKDIR"
       break
     fi
     sleep 1
@@ -84,8 +100,6 @@ cd "$ORIGINAL_DIR"
 # Run
 
 trap 'curl -fsS -X POST "http://${ADMIN_CONTAINER_NAME}:8000/docker/restart" || :' EXIT
-trap 'exit 130' INT
-trap 'exit 143' TERM
 
 curl -fL -- "${CARBON_URL:-https://github.com/CarbonCommunity/Carbon/releases/download/production_build/Carbon.Linux.Release.tar.gz}" \
   | tar -xz

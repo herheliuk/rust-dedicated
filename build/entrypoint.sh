@@ -66,7 +66,8 @@ if mkdir "$LOCKDIR" 2>/dev/null; then
       while IFS= read -r line || [ -n "$line" ]; do
         printf '%s\n' "$line"
         case "$line" in
-          Success!*)
+          *Success!*)
+            echo "ENTRYPINT HANDOFF: Steam update completed successfully; starting the server."
             rmdir "$LOCKDIR" 2>/dev/null || :
             exec cat # Keep forwarding output until Steam exits.
             ;;

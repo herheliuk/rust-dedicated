@@ -39,8 +39,13 @@ fi
 
 ORIGINAL_DIR="$(pwd)"
 
-mkdir -p ../new_version
-cd ../new_version
+STEAM_APP_ID=258550
+STEAM_BETA_BRANCH="${STEAM_BETA_BRANCH:-public}"
+
+UPDATE_DIR="../new_version/$STEAM_APP_ID/$STEAM_BETA_BRANCH"
+
+mkdir -p "$UPDATE_DIR"
+cd "$UPDATE_DIR"
 
 LOCKDIR="updating.lock"
 
@@ -51,7 +56,7 @@ if mkdir "$LOCKDIR" 2>/dev/null; then
   /home/steam/steamcmd/steamcmd.sh \
     +force_install_dir "$(pwd)" \
     +login anonymous \
-    +app_update 258550 -beta "${STEAM_BETA_BRANCH:-public}" validate \
+    +app_update "$STEAM_APP_ID" -beta "$STEAM_BETA_BRANCH" validate \
     +quit
 
   # [Fix] Error! App '258550' state is 0x6 after update job.

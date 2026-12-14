@@ -5,7 +5,7 @@ import re
 from pathlib import Path
 from time import time
 
-import httpx
+import httpx2
 import pytest
 from starlette.testclient import TestClient
 from starlette.websockets import WebSocketDisconnect
@@ -60,8 +60,8 @@ HEADERS = {"Origin": "https://console.test", "X-RCON-Request": "1"}
 
 
 def client(server, token="owner"):
-    return httpx.AsyncClient(
-        transport=httpx.ASGITransport(app=server.app),
+    return httpx2.AsyncClient(
+        transport=httpx2.ASGITransport(app=server.app),
         base_url="https://console.test", headers=HEADERS,
         cookies={server.AUTH_COOKIE: token},
     )
@@ -371,8 +371,8 @@ def test_restart_hook_only_accepts_direct_game_container_requests(server, monkey
             return [(2, 1, 6, "", ("172.20.0.2", 0))]
 
         monkeypatch.setattr(asyncio.get_running_loop(), "getaddrinfo", resolve)
-        transport = httpx.ASGITransport(app=server.app, client=(peer, 12345))
-        async with httpx.AsyncClient(transport=transport, base_url="http://admin.internal") as internal:
+        transport = httpx2.ASGITransport(app=server.app, client=(peer, 12345))
+        async with httpx2.AsyncClient(transport=transport, base_url="http://admin.internal") as internal:
             response = await internal.post("/docker/restart", headers=headers)
             assert response.status_code == status
             if status == 201:

@@ -1,8 +1,8 @@
 fastapi
-uvicorn
+uvicorn>=0.35
 jinja2
-authlib
+authlib>=1.8
 websockets
-httpx
+httpx2
 itsdangerous
 inotify_simple

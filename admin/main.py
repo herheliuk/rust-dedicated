@@ -1,9 +1,12 @@
 #!/usr/bin/env python3
 
 from time import time
+from contextlib import AsyncExitStack, asynccontextmanager
+from ipaddress import ip_address
+from socket import SOCK_STREAM
 
 from fastapi import FastAPI, Request, HTTPException, WebSocket, Response
-from fastapi.responses import RedirectResponse
+from fastapi.responses import JSONResponse, RedirectResponse
 from fastapi.templating import Jinja2Templates
 
 from authlib.integrations.starlette_client import OAuth
@@ -17,10 +20,25 @@ from secrets import token_urlsafe
 from json import loads as json_loads
 
 from rcon import get_rcon, send_message, read_message
+from polling import PollConnection
+from rcon_security import RconLimits
 
-app = FastAPI(openapi_url=None)
 
-app.add_middleware(SessionMiddleware, secret_key=token_urlsafe(32))
+@asynccontextmanager
+async def lifespan(app):
+    yield
+    await asyncio.gather(*(session.close() for session in POLL_SESSIONS.values()))
+    POLL_SESSIONS.clear()
+    LIMITS.connections.clear()
+    LIMITS.activity.clear()
+
+
+app = FastAPI(openapi_url=None, lifespan=lifespan)
+
+app.add_middleware(
+    SessionMiddleware, secret_key=token_urlsafe(32), https_only=True,
+    session_cookie="__Host-rcon-oauth",
+)
 
 config = Config()
 
@@ -37,53 +55,242 @@ outh.register(
 WHITE_LIST = set(config("WHITE_LISTED_GOOGLE_OPEN_IDS").split(","))
 
 ORIGINAL_PAGE = config("ORIGINAL_PAGE")
+SERVER_CONTAINER_NAME = config("SERVER_CONTAINER_NAME", default="")
 
 templates = Jinja2Templates(directory="templates")
 
+TOKENS = {}
+POLL_SESSIONS = {}
+TOKEN_LIFETIME = 86400
+AUTH_COOKIE = "__Host-rcon-token"
+MAX_COMMAND_BYTES = 16 * 1024
+LIMITS = RconLimits()
+
+
+@app.middleware("http")
+async def security_headers(request: Request, call_next):
+    response = await call_next(request)
+    response.headers["Cache-Control"] = "no-store"
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    response.headers["X-Frame-Options"] = "DENY"
+    response.headers["Referrer-Policy"] = "no-referrer"
+    return response
+
+
+def is_authorized(token):
+    session = TOKENS.get(token)
+    if session and session[1] > time():
+        return True
+    TOKENS.pop(token, None)
+    return False
+
+
+def require_login(request):
+    token = request.cookies.get(AUTH_COOKIE)
+    if not is_authorized(token):
+        raise HTTPException(status_code=401, detail="Login required")
+    return token
+
+
+def same_origin(connection):
+    return connection.headers.get("origin") == f"https://{connection.headers.get('host')}"
+
+
+def require_poll_request(request):
+    token = require_login(request)
+    if not same_origin(request) or request.headers.get("x-rcon-request") != "1":
+        raise HTTPException(status_code=403, detail="Same-origin request required")
+    return token
+
+
+def poll_session(request):
+    token = require_poll_request(request)
+    session = POLL_SESSIONS.get(request.headers.get("x-rcon-session"))
+    if session is None or session.owner != token or session.closed.is_set():
+        raise HTTPException(status_code=404, detail="Connection unavailable")
+    session.last_used = asyncio.get_running_loop().time()
+    return session
+
+
+def parse_command(raw):
+    if len(raw) > MAX_COMMAND_BYTES:
+        raise HTTPException(status_code=413, detail="Command too large")
+    try:
+        payload = json_loads(raw)
+    except (ValueError, UnicodeError, RecursionError):
+        raise HTTPException(status_code=400, detail="Invalid command")
+    message = payload.get("Message") if isinstance(payload, dict) else None
+    if not isinstance(message, str) or not message.strip():
+        raise HTTPException(status_code=400, detail="Invalid command")
+    return message
+
+
+@app.post("/console/poll/connect")
+async def poll_connect(request: Request):
+    token = require_poll_request(request)
+    reservation = LIMITS.reserve(TOKENS[token][0])
+    session_id = token_urlsafe(32)
+    session = PollConnection(token, is_authorized)
+    POLL_SESSIONS[session_id] = session
+
+    def forget_connection(task):
+        POLL_SESSIONS.pop(session_id, None)
+        LIMITS.release(reservation)
+
+    session.task.add_done_callback(forget_connection)
+    try:
+        await session.ready.wait()
+        require_login(request)
+        if session.closed.is_set():
+            raise HTTPException(status_code=503, detail="RCON unavailable")
+        return JSONResponse({"session": session_id}, headers={"Cache-Control": "no-store"})
+    except BaseException:
+        POLL_SESSIONS.pop(session_id, None)
+        await session.close()
+        raise
+
+
+@app.post("/console/poll/messages")
+async def poll_messages(request: Request):
+    session = poll_session(request)
+    if session.polling:
+        raise HTTPException(status_code=409, detail="Poll already in progress")
+    session.polling = True
+    try:
+        messages = await session.receive()
+        require_login(request)
+        if session.closed.is_set():
+            raise HTTPException(status_code=503, detail="RCON disconnected")
+        return JSONResponse({"messages": messages}, headers={"Cache-Control": "no-store"})
+    finally:
+        session.polling = False
+
+
+@app.post("/console/poll/command")
+async def poll_command(request: Request):
+    session = poll_session(request)
+    LIMITS.check(TOKENS[session.owner][0], "command")
+    raw = bytearray()
+    try:
+        async with asyncio.timeout(10):
+            async for chunk in request.stream():
+                if len(raw) + len(chunk) > MAX_COMMAND_BYTES:
+                    raise HTTPException(status_code=413, detail="Command too large")
+                raw.extend(chunk)
+    except TimeoutError:
+        raise HTTPException(status_code=408, detail="Command timed out")
+    message = parse_command(raw)
+    require_login(request)
+    try:
+        await session.send(message)
+    except Exception:
+        await session.close()
+        raise HTTPException(status_code=503, detail="RCON disconnected")
+    return Response(status_code=204)
+
+
+@app.post("/console/poll/disconnect")
+async def poll_disconnect(request: Request):
+    session = poll_session(request)
+    POLL_SESSIONS.pop(request.headers.get("x-rcon-session"), None)
+    await session.close()
+    return Response(status_code=204)
+
+
 @app.get("/")
 async def homepage(request: Request):
-    token = request.cookies.get("token")
-    if not token or token not in TOKENS:
+    token = request.cookies.get(AUTH_COOKIE)
+    if not is_authorized(token):
         return RedirectResponse(url="/login")
     
-    return templates.TemplateResponse(
-        request=request, name="index.html", context={"original_page": ORIGINAL_PAGE}
+    nonce = token_urlsafe(32)
+    response = templates.TemplateResponse(
+        request=request, name="index.html",
+        context={"original_page": ORIGINAL_PAGE, "script_nonce": nonce},
     )
+    response.headers["Content-Security-Policy"] = (
+        "default-src 'none'; "
+        f"script-src 'nonce-{nonce}'; style-src 'unsafe-inline'; "
+        f"connect-src 'self' wss://{request.url.netloc}; "
+        "frame-ancestors 'none'; base-uri 'none'; form-action 'self'"
+    )
+    return response
 
-@app.websocket("/")
-async def rcon_ws (websocket: WebSocket):
-    token = websocket.cookies.get("token")
-    if not token or token not in TOKENS:
+async def proxy_websocket(websocket: WebSocket, raw_commands=False):
+    token = websocket.cookies.get(AUTH_COOKIE)
+    if not is_authorized(token):
         await websocket.close(code=4401)
+        return
+    if not same_origin(websocket):
+        await websocket.close(code=4403)
         return
 
     try:
-        rcon = await get_rcon()
-        async with rcon as rcon:
+        reservation = LIMITS.reserve(TOKENS[token][0])
+    except HTTPException:
+        await websocket.close(code=4429)
+        return
+    try:
+        async with AsyncExitStack() as stack:
+            async with asyncio.timeout(10):
+                rcon = await stack.enter_async_context(await get_rcon())
+            if not is_authorized(token):
+                await websocket.close(code=4401)
+                return
             await websocket.accept()
             
             async def web_to_rcon():
                 while True:
                     raw = await websocket.receive_text()
-                    message = json_loads(raw).get("Message")
-                    await send_message(rcon, message)
+                    if not is_authorized(token):
+                        return
+                    LIMITS.check(TOKENS[token][0], "command")
+                    if raw_commands:
+                        if not raw.strip() or len(raw.encode("utf-8")) > MAX_COMMAND_BYTES:
+                            raise HTTPException(status_code=400, detail="Invalid command")
+                        message = raw
+                    else:
+                        message = parse_command(raw.encode("utf-8"))
+                    async with asyncio.timeout(10):
+                        await send_message(rcon, message)
 
             async def rcon_to_web():
                 while True:
                     message = await read_message(rcon)
-                    await websocket.send_text(message)
+                    if not is_authorized(token):
+                        return
+                    async with asyncio.timeout(10):
+                        await websocket.send_text(message)
 
-            await asyncio.gather(web_to_rcon(), rcon_to_web())
-    except:
+            async def watch_login():
+                while is_authorized(token):
+                    await asyncio.sleep(1)
+
+            tasks = [asyncio.create_task(coro()) for coro in (web_to_rcon, rcon_to_web, watch_login)]
+            try:
+                done, _ = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
+                for task in done:
+                    task.result()
+            finally:
+                for task in tasks:
+                    task.cancel()
+                await asyncio.gather(*tasks, return_exceptions=True)
+    except Exception:
+        pass
+    finally:
+        LIMITS.release(reservation)
         if websocket.client_state != WebSocketState.DISCONNECTED:
             await websocket.close()
+
+
+@app.websocket("/")
+async def rcon_ws(websocket: WebSocket):
+    await proxy_websocket(websocket)
 
 @app.get("/login")
 async def login(request: Request):
     redirect_uri = str(request.url_for('auth')).replace('http:', 'https:')
     return await outh.google.authorize_redirect(request, redirect_uri)
-
-TOKENS = {}
 
 @app.get("/auth/google/callback")
 async def auth(request: Request, response: Response):
@@ -93,15 +300,19 @@ async def auth(request: Request, response: Response):
     if user_id not in WHITE_LIST:
         raise HTTPException(status_code=403, detail=f"{user_id} isn't whitelisted")
     
+    TOKENS.pop(request.cookies.get(AUTH_COOKIE), None)
+    for old_token, (_, expires_at) in list(TOKENS.items()):
+        if expires_at <= time():
+            TOKENS.pop(old_token, None)
     token = token_urlsafe(32)
-    TOKENS[token] = user_id
+    TOKENS[token] = (user_id, time() + TOKEN_LIFETIME)
     
     response = RedirectResponse(url="/")
     response.set_cookie(
-        key="token",
+        key=AUTH_COOKIE,
         value=token,
         httponly=True,
-        max_age=86400,
+        max_age=TOKEN_LIFETIME,
         secure=True,
         samesite="lax"
     )
@@ -110,34 +321,46 @@ async def auth(request: Request, response: Response):
 
 @app.post("/logout")
 async def logout(request: Request):
-    request.session.pop('authorised', None)
-    return RedirectResponse(url="/login")
+    require_poll_request(request)
+    token = request.cookies.get(AUTH_COOKIE)
+    TOKENS.pop(token, None)
+    sessions = [session for session in POLL_SESSIONS.values() if session.owner == token]
+    await asyncio.gather(*(session.close() for session in sessions))
+    for key, session in list(POLL_SESSIONS.items()):
+        if session.owner == token:
+            del POLL_SESSIONS[key]
+    request.session.clear()
+    response = Response(status_code=204)
+    response.delete_cookie(AUTH_COOKIE, secure=True, httponly=True, samesite="lax")
+    return response
 
 @app.post("/docker/restart")
-async def restart_docker():
-    rcon = await get_rcon()
-    async with rcon as rcon:
-        await send_message(rcon, 'restart 0')
+async def restart_docker(request: Request):
+    # This hook is called by the game container, never by the browser or proxy.
+    forwarded = any(name.lower().startswith("x-forwarded-") for name in request.headers)
+    if (not SERVER_CONTAINER_NAME or request.client is None or forwarded
+            or "forwarded" in request.headers or "origin" in request.headers):
+        raise HTTPException(status_code=403, detail="Internal server request required")
+    try:
+        peer = ip_address(request.client.host)
+        async with asyncio.timeout(3):
+            addresses = await asyncio.get_running_loop().getaddrinfo(
+                SERVER_CONTAINER_NAME, None, type=SOCK_STREAM,
+            )
+        allowed = {ip_address(address[4][0]) for address in addresses}
+    except (ValueError, OSError, TimeoutError):
+        raise HTTPException(status_code=403, detail="Internal server request required")
+    if peer not in allowed:
+        raise HTTPException(status_code=403, detail="Internal server request required")
+    try:
+        async with AsyncExitStack() as stack:
+            async with asyncio.timeout(10):
+                rcon = await stack.enter_async_context(await get_rcon())
+                await send_message(rcon, 'restart 0')
+    except Exception:
+        raise HTTPException(status_code=503, detail="RCON unavailable")
     return Response(status_code=201)
 
 @app.websocket("/rcon/ws")
-async def rcon_ws (websocket: WebSocket):
-    try:
-        rcon = await get_rcon()
-        async with rcon as rcon:
-            await websocket.accept()
-            
-            async def web_to_rcon():
-                while True:
-                    message = await websocket.receive_text()
-                    await send_message(rcon, message)
-
-            async def rcon_to_web():
-                while True:
-                    message = await read_message(rcon)
-                    await websocket.send_text(message)
-
-            await asyncio.gather(web_to_rcon(), rcon_to_web())
-    except:
-        if websocket.client_state != WebSocketState.DISCONNECTED:
-            await websocket.close()
+async def raw_rcon_ws(websocket: WebSocket):
+    await proxy_websocket(websocket, raw_commands=True)

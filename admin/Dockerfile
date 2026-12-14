@@ -27,4 +27,4 @@ RUN chmod +x *.py *.sh
 
 USER user
 
-CMD ["uvicorn", "main:app", "--host", "0.0.0.0", "--port", "8000"]
+CMD ["uvicorn", "main:app", "--host", "0.0.0.0", "--port", "8000", "--ws", "websockets", "--ws-max-size", "16384", "--ws-max-queue", "4"]

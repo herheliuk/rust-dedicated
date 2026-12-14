@@ -26,8 +26,6 @@ body{display:flex;flex-direction:column;overflow:hidden}
 #clear:hover { background: #666; }
 #back-to-original_page { background: #222; color: #fff; }
 #back-to-original_page:hover { background: #333; }
-#reconnect { display: none; background: #e1c000; color: #000; }
-#reconnect:hover { background: #d1b000; }
 pre.json{white-space:pre;overflow-x:auto;background:#111;padding:.4rem;border:.08rem solid #333;border-radius:.3rem;margin:.3rem 0}
 .json-key{color:#6cf}
 .json-string{color:#afa}
@@ -40,7 +38,6 @@ pre.json{white-space:pre;overflow-x:auto;background:#111;padding:.4rem;border:.0
     .console-line { font-size: 1rem; padding: .5rem .6rem; }
     #logout { font-size: .9rem; padding: .45rem .7rem; }
     #clear { font-size: .9rem; padding: .45rem .7rem; right: 5.5rem; }
-    #reconnect {font-size: .9rem;padding: .45rem .7rem;right: 11rem;}
     #scroll-bottom { width: 2.2rem; height: 2.2rem; font-size: 1.1rem; }
     #button-container button { font-size: .9rem; padding: .45rem .7rem; }
     #l-button-container button { font-size: .9rem; padding: .45rem .7rem; }
@@ -52,7 +49,6 @@ pre.json{white-space:pre;overflow-x:auto;background:#111;padding:.4rem;border:.0
     .console-line { font-size: 1rem; padding: .5rem .6rem; }
     #logout { font-size: .85rem; padding: .4rem .6rem; }
     #clear { font-size: .85rem; padding: .4rem .6rem; right: 5.1rem; }
-    #reconnect {font-size: .85rem;padding: .4rem .6rem;right: 10.5rem;}
     #scroll-bottom { width: 2rem; height: 2rem; font-size: 1rem; }
     #button-container button { font-size: .85rem; padding: .4rem .6rem; }
     #l-button-container button { font-size: .85rem; padding: .4rem .6rem; }
@@ -61,12 +57,11 @@ pre.json{white-space:pre;overflow-x:auto;background:#111;padding:.4rem;border:.0
 </head>
 <body>
 <div id="l-button-container">
-    <button id="back-to-original_page" onclick="window.location.href = '{{ original_page }}'">Back</button>
+    <button id="back-to-original_page" data-url="{{ original_page }}">Back</button>
 </div>
 <div id="button-container">
-    <button id="reconnect" onclick="reconnect()">Reconnect</button>
-    <button id="clear" onclick="clearConsole()">Clear</button>
-    <button id="logout" onclick="logout()">Logout</button>
+    <button id="clear">Clear</button>
+    <button id="logout">Logout</button>
 </div>
 
 <div id="console"><div id="console-content"></div></div>
@@ -75,19 +70,30 @@ pre.json{white-space:pre;overflow-x:auto;background:#111;padding:.4rem;border:.0
     <input type="text" id="command" placeholder="Type a Rust RCON command...">
 </div>
 
-<script>
+<script nonce="{{ script_nonce }}">
 const consoleContainer = document.getElementById("console");
 const consoleContent = document.getElementById("console-content");
 const commandInput = document.getElementById("command");
 const scrollBtn = document.getElementById("scroll-bottom");
 const inputArea = document.getElementById("input-area");
-const reconnectBtn = document.getElementById("reconnect");
+const backBtn = document.getElementById("back-to-original_page");
+
+document.getElementById("clear").addEventListener("click", clearConsole);
+document.getElementById("logout").addEventListener("click", logout);
+backBtn.addEventListener("click", () => {
+    const destination = new URL(backBtn.dataset.url, window.location.href);
+    if (destination.protocol === "https:") window.location.href = destination.href;
+});
 
 let history = [];
 let historyIndex = -1;
 let pendingInput = "";
 let ws;
-let reconnectInterval;
+let reconnectTimer;
+let connectionAttempt = 0;
+let transport = null;
+let pollSession = null;
+let pollController = null;
 
 try {
     const saved = JSON.parse(localStorage.getItem("rconCommandHistory") || "[]");
@@ -123,6 +129,7 @@ function logMessage(message, type = "info") {
     const trimmed = message.trim();
     const el = document.createElement("pre");
     el.className = "console-line";
+    el.dataset.receivedAt = performance.now();
 
     if (trimmed.startsWith("{") || trimmed.startsWith("[")) {
         try {
@@ -172,72 +179,150 @@ const resizeObserver = new ResizeObserver(updateScrollBtnPosition);
 resizeObserver.observe(inputArea);
 resizeObserver.observe(consoleContainer);
 
+function setConnected(name) {
+    transport = name;
+    logMessage("[Connected to RCON]", "sent");
+    commandInput.disabled = false;
+    commandInput.placeholder = "Type a Rust RCON command...";
+}
+
+function stopTransport() {
+    connectionAttempt++;
+    transport = null;
+    clearTimeout(reconnectTimer);
+    if (ws) {
+        ws.close();
+        ws = null;
+    }
+    if (pollController) pollController.abort();
+    pollController = null;
+    if (pollSession) {
+        fetch("/console/poll/disconnect", {
+            method: "POST", credentials: "same-origin", keepalive: true,
+            headers: { "X-RCON-Request": "1", "X-RCON-Session": pollSession }
+        }).catch(() => {});
+        pollSession = null;
+    }
+}
+
+async function pollRequest(path, controller, session = null, message = null) {
+    const headers = { "X-RCON-Request": "1" };
+    if (session) headers["X-RCON-Session"] = session;
+    if (message !== null) headers["Content-Type"] = "application/json";
+    const timeout = setTimeout(() => controller.abort(), 25000);
+    try {
+        const response = await fetch("/console/poll/" + path, {
+            method: "POST", credentials: "same-origin", cache: "no-store",
+            headers, signal: controller.signal,
+            body: message === null ? undefined : JSON.stringify({ Message: message })
+        });
+        if (!response.ok) {
+            const error = new Error("RCON request failed");
+            error.status = response.status;
+            throw error;
+        }
+        return response.status === 204 ? null : await response.json();
+    } finally {
+        clearTimeout(timeout);
+    }
+}
+
+function connectionFailed(attempt, error) {
+    if (attempt !== connectionAttempt) return;
+    stopTransport();
+    commandInput.disabled = true;
+    commandInput.placeholder = "Disconnected from RCON";
+    if (error && (error.status === 401 || error.status === 403)) {
+        window.location.href = "/login";
+        return;
+    }
+    logMessage("[Disconnected; retrying connection...]", "error");
+    reconnectTimer = setTimeout(connectWebSocket, 5000);
+}
+
+async function connectPolling(attempt) {
+    const controller = new AbortController();
+    pollController = controller;
+    try {
+        const result = await pollRequest("connect", controller);
+        if (attempt !== connectionAttempt) return;
+        pollSession = result.session;
+        setConnected("polling");
+        while (attempt === connectionAttempt) {
+            const result = await pollRequest("messages", controller, pollSession);
+            if (attempt !== connectionAttempt) return;
+            for (const message of result.messages) logMessage(message, "info");
+        }
+    } catch (error) {
+        connectionFailed(attempt, error);
+    }
+}
+
 function connectWebSocket() {
-    ws = new WebSocket(`wss://${window.location.host}/`);
-
-    ws.onmessage = e => logMessage(e.data, "info");
-
-    ws.onopen = () => {
-        logMessage("[Connected to RCON]", "sent");
-        commandInput.disabled = false;
-        commandInput.placeholder = "Type a Rust RCON command...";
-        reconnectBtn.style.display = "none";
-
-        if (reconnectInterval) {
-            clearInterval(reconnectInterval);
-            reconnectInterval = null;
-        }
+    stopTransport();
+    const attempt = connectionAttempt;
+    commandInput.disabled = true;
+    let fallingBack = false;
+    let timeout;
+    const fallback = () => {
+        if (attempt !== connectionAttempt || fallingBack) return;
+        fallingBack = true;
+        clearTimeout(timeout);
+        transport = null;
+        commandInput.disabled = true;
+        if (ws) ws.close();
+        logMessage("[Connecting through fallback...]", "info");
+        connectPolling(attempt);
     };
-
-    ws.onclose = () => {
-        if (!reconnectInterval) {
-            logMessage("[Disconnected]", "error");
-            commandInput.disabled = true;
-            commandInput.placeholder = "Disconnected from RCON";
-            reconnectBtn.style.display = "inline-block";
-        }
-    };
-
-    ws.onerror = () => {
-        if (!reconnectInterval) {
-            logMessage("[WebSocket Error]", "error");
-            commandInput.disabled = true;
-            commandInput.placeholder = "Connection error";
-            reconnectBtn.style.display = "inline-block";
-        }
-    };
+    try {
+        ws = new WebSocket(`wss://${window.location.host}/`);
+        timeout = setTimeout(fallback, 8000);
+        ws.onmessage = e => {
+            if (attempt === connectionAttempt && !fallingBack) logMessage(e.data, "info");
+        };
+        ws.onopen = () => {
+            if (attempt !== connectionAttempt || fallingBack) return;
+            clearTimeout(timeout);
+            setConnected("websocket");
+        };
+        ws.onclose = fallback;
+        ws.onerror = fallback;
+    } catch {
+        fallback();
+    }
 }
 
 connectWebSocket();
 
-function reconnect() {
-    reconnectBtn.style.display = "none";
-    logMessage("[Attempting to reconnect...]", "info");
-
-    connectWebSocket();
-
-    if (!reconnectInterval) {
-        reconnectInterval = setInterval(() => {
-            if (!ws || ws.readyState === WebSocket.CLOSED) {
-                logMessage("[Retrying connection...]", "info");
-                connectWebSocket();
-            }
-        }, 5000);
+async function sendCommand() {
+    const cmd = commandInput.value.trim();
+    if (!cmd || !transport) return;
+    if (new TextEncoder().encode(JSON.stringify({ Message: cmd })).length > 16384) {
+        logMessage("[Command is too long]", "error");
+        return;
+    }
+    const attempt = connectionAttempt;
+    commandInput.value = "";
+    try {
+        if (transport === "polling") {
+            await pollRequest("command", pollController, pollSession, cmd);
+        } else {
+            ws.send(JSON.stringify({ Message: cmd }));
+        }
+        logMessage("> " + cmd, "sent");
+        if (history[history.length - 1] !== cmd) history.push(cmd);
+        historyIndex = history.length;
+        localStorage.setItem("rconCommandHistory", JSON.stringify(history.slice(-200)));
+    } catch (error) {
+        logMessage("[Could not confirm command delivery; check before sending again]", "error");
+        connectionFailed(attempt, error);
     }
 }
 
-function sendCommand() {
-    const cmd = commandInput.value.trim();
-    if (!cmd) return;
-
-    ws.send(JSON.stringify({ Message: cmd }));
-    logMessage("> " + cmd, "sent");
-
-    if (history[history.length - 1] !== cmd) history.push(cmd);
-    historyIndex = history.length;
-    localStorage.setItem("rconCommandHistory", JSON.stringify(history.slice(-200)));
-    commandInput.value = "";
-}
+window.addEventListener("pagehide", stopTransport);
+window.addEventListener("pageshow", event => {
+    if (event.persisted) connectWebSocket();
+});
 
 commandInput.addEventListener("keydown", e => {
     if (e.key === "Enter") sendCommand();
@@ -377,12 +462,23 @@ commandInput.addEventListener("input", () => {
 });
 
 async function logout() {
-    await fetch("/logout", { method: "POST" });
+    stopTransport();
+    const response = await fetch("/logout", {
+        method: "POST", credentials: "same-origin",
+        headers: { "X-RCON-Request": "1" }
+    });
+    if (!response.ok && response.status !== 401) {
+        logMessage("[Logout failed; try again]", "error");
+        return;
+    }
     window.location.href = "/login";
 }
 
 function clearConsole() {
-    consoleContent.innerHTML = "";
+    const cutoff = performance.now() - 5000;
+    for (const line of Array.from(consoleContent.children)) {
+        if (Number(line.dataset.receivedAt) < cutoff) line.remove();
+    }
     updateScrollBtnPosition();
 }
 

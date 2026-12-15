@@ -79,12 +79,12 @@ if mkdir "$LOCKDIR" 2>/dev/null; then
   while [ -d "$LOCKDIR" ]; do sleep 0.1; done
   trap - EXIT
 else
-  echo "Waiting up to one hour for the other container to download the update..."
+  echo "Waiting up to 30 minutes for the other container to download the update..."
   WAIT_START=$SECONDS
   UPDATE_TIMED_OUT=0
 
   while [ -d "$LOCKDIR" ]; do
-    if (( SECONDS - WAIT_START >= 3600 )); then
+    if (( SECONDS - WAIT_START >= 1800 )); then
       UPDATE_TIMED_OUT=1
       echo "Timed out waiting for the update; starting with the existing server files."
       rm -rf "$LOCKDIR"

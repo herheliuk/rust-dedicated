@@ -3,7 +3,6 @@
 from time import time
 from contextlib import AsyncExitStack, asynccontextmanager
 from ipaddress import ip_address
-from socket import SOCK_STREAM
 
 from fastapi import FastAPI, Request, HTTPException, WebSocket, Response
 from fastapi.responses import JSONResponse, RedirectResponse
@@ -55,7 +54,6 @@ outh.register(
 WHITE_LIST = set(config("WHITE_LISTED_GOOGLE_OPEN_IDS").split(","))
 
 ORIGINAL_PAGE = config("ORIGINAL_PAGE")
-SERVER_CONTAINER_NAME = config("SERVER_CONTAINER_NAME", default="")
 
 templates = Jinja2Templates(directory="templates")
 
@@ -94,6 +92,21 @@ def require_login(request):
 
 def same_origin(connection):
     return connection.headers.get("origin") == f"https://{connection.headers.get('host')}"
+
+
+def require_internal_request(connection):
+    # Internal routes are not published by Docker or exposed through Caddy.
+    forwarded = any(name.lower().startswith("x-forwarded-") for name in connection.headers)
+    if (connection.client is None or forwarded or "forwarded" in connection.headers
+            or "origin" in connection.headers):
+        raise HTTPException(status_code=403, detail="Internal container request required")
+    try:
+        peer = ip_address(connection.client.host)
+    except ValueError:
+        raise HTTPException(status_code=403, detail="Internal container request required")
+    if not peer.is_private or peer.is_unspecified or peer.is_multicast:
+        raise HTTPException(status_code=403, detail="Internal container request required")
+    return str(peer)
 
 
 def require_poll_request(request):
@@ -216,17 +229,29 @@ async def homepage(request: Request):
     )
     return response
 
-async def proxy_websocket(websocket: WebSocket, raw_commands=False):
-    token = websocket.cookies.get(AUTH_COOKIE)
-    if not is_authorized(token):
-        await websocket.close(code=4401)
-        return
-    if not same_origin(websocket):
-        await websocket.close(code=4403)
-        return
+async def proxy_websocket(websocket: WebSocket, *, internal=False):
+    token = None
+    if internal:
+        try:
+            user = f"container:{require_internal_request(websocket)}"
+        except HTTPException:
+            await websocket.close(code=4403)
+            return
+    else:
+        token = websocket.cookies.get(AUTH_COOKIE)
+        if not is_authorized(token):
+            await websocket.close(code=4401)
+            return
+        if not same_origin(websocket):
+            await websocket.close(code=4403)
+            return
+        user = TOKENS[token][0]
+
+    def authorized():
+        return internal or is_authorized(token)
 
     try:
-        reservation = LIMITS.reserve(TOKENS[token][0])
+        reservation = LIMITS.reserve(user)
     except HTTPException:
         await websocket.close(code=4429)
         return
@@ -234,7 +259,7 @@ async def proxy_websocket(websocket: WebSocket, raw_commands=False):
         async with AsyncExitStack() as stack:
             async with asyncio.timeout(10):
                 rcon = await stack.enter_async_context(await get_rcon())
-            if not is_authorized(token):
+            if not authorized():
                 await websocket.close(code=4401)
                 return
             await websocket.accept()
@@ -242,10 +267,10 @@ async def proxy_websocket(websocket: WebSocket, raw_commands=False):
             async def web_to_rcon():
                 while True:
                     raw = await websocket.receive_text()
-                    if not is_authorized(token):
+                    if not authorized():
                         return
-                    LIMITS.check(TOKENS[token][0], "command")
-                    if raw_commands:
+                    LIMITS.check(user, "command")
+                    if internal:
                         if not raw.strip() or len(raw.encode("utf-8")) > MAX_COMMAND_BYTES:
                             raise HTTPException(status_code=400, detail="Invalid command")
                         message = raw
@@ -257,16 +282,18 @@ async def proxy_websocket(websocket: WebSocket, raw_commands=False):
             async def rcon_to_web():
                 while True:
                     message = await read_message(rcon)
-                    if not is_authorized(token):
+                    if not authorized():
                         return
                     async with asyncio.timeout(10):
                         await websocket.send_text(message)
 
             async def watch_login():
-                while is_authorized(token):
+                while authorized():
                     await asyncio.sleep(1)
 
-            tasks = [asyncio.create_task(coro()) for coro in (web_to_rcon, rcon_to_web, watch_login)]
+            tasks = [asyncio.create_task(coro()) for coro in (web_to_rcon, rcon_to_web)]
+            if not internal:
+                tasks.append(asyncio.create_task(watch_login()))
             try:
                 done, _ = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
                 for task in done:
@@ -336,22 +363,7 @@ async def logout(request: Request):
 
 @app.post("/docker/restart")
 async def restart_docker(request: Request):
-    # This hook is called by the game container, never by the browser or proxy.
-    forwarded = any(name.lower().startswith("x-forwarded-") for name in request.headers)
-    if (not SERVER_CONTAINER_NAME or request.client is None or forwarded
-            or "forwarded" in request.headers or "origin" in request.headers):
-        raise HTTPException(status_code=403, detail="Internal server request required")
-    try:
-        peer = ip_address(request.client.host)
-        async with asyncio.timeout(3):
-            addresses = await asyncio.get_running_loop().getaddrinfo(
-                SERVER_CONTAINER_NAME, None, type=SOCK_STREAM,
-            )
-        allowed = {ip_address(address[4][0]) for address in addresses}
-    except (ValueError, OSError, TimeoutError):
-        raise HTTPException(status_code=403, detail="Internal server request required")
-    if peer not in allowed:
-        raise HTTPException(status_code=403, detail="Internal server request required")
+    require_internal_request(request)
     try:
         async with AsyncExitStack() as stack:
             async with asyncio.timeout(10):
@@ -363,4 +375,4 @@ async def restart_docker(request: Request):
 
 @app.websocket("/rcon/ws")
 async def raw_rcon_ws(websocket: WebSocket):
-    await proxy_websocket(websocket, raw_commands=True)
+    await proxy_websocket(websocket, internal=True)

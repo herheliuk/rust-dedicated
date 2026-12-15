@@ -31,6 +31,7 @@ def server(monkeypatch):
             self.messages = asyncio.Queue()
             self.commands = []
             self.closed = False
+            self.closed_event = asyncio.Event()
             connections.append(self)
 
         async def __aenter__(self):
@@ -39,6 +40,7 @@ def server(monkeypatch):
 
         async def __aexit__(self, *args):
             self.closed = True
+            self.closed_event.set()
 
         async def recv(self):
             return await self.messages.get()
@@ -211,16 +213,16 @@ def test_idle_connections_close(server, monkeypatch):
     asyncio.run(scenario())
 
 
-@pytest.mark.parametrize("path", ["/", "/rcon/ws"])
-def test_both_websockets_require_login_and_reject_foreign_origins(server, path):
-    with TestClient(server.app, base_url="https://console.test") as browser:
+@pytest.mark.parametrize("peer", ["testclient", "172.20.0.2"])
+def test_browser_websocket_requires_login_and_rejects_foreign_origins(server, peer):
+    with TestClient(server.app, base_url="https://console.test", client=(peer, 12345)) as browser:
         with pytest.raises(WebSocketDisconnect) as denied:
-            with browser.websocket_connect("wss://console.test" + path):
+            with browser.websocket_connect("wss://console.test/"):
                 pytest.fail("Unauthenticated websocket accepted")
         assert denied.value.code == 4401
         browser.cookies.set(server.AUTH_COOKIE, "owner")
         with pytest.raises(WebSocketDisconnect) as denied:
-            with browser.websocket_connect("wss://console.test" + path,
+            with browser.websocket_connect("wss://console.test/",
                                            headers={"Origin": "https://evil.test"}):
                 pytest.fail("Cross-site websocket accepted")
         assert denied.value.code == 4403
@@ -240,15 +242,14 @@ def test_authenticated_websocket_still_works(server):
                 socket.receive_text()
 
 
-@pytest.mark.parametrize("path", ["/", "/rcon/ws"])
 @pytest.mark.parametrize("origin", [None, "null", "http://console.test",
                                     "https://console.test.evil.test"])
-def test_websocket_requires_exact_https_origin(server, path, origin):
+def test_browser_websocket_requires_exact_https_origin(server, origin):
     with TestClient(server.app, base_url="https://console.test") as browser:
         browser.cookies.set(server.AUTH_COOKIE, "owner")
         headers = {} if origin is None else {"Origin": origin}
         with pytest.raises(WebSocketDisconnect) as denied:
-            with browser.websocket_connect("wss://console.test" + path, headers=headers):
+            with browser.websocket_connect("wss://console.test/", headers=headers):
                 pytest.fail("Invalid origin accepted")
         assert denied.value.code == 4403
         assert not server.test_connections
@@ -355,47 +356,73 @@ def test_fallback_path_is_not_blocked_by_existing_private_route_rules(server):
     assert "/rcon/poll/connect" not in paths
 
 
-@pytest.mark.parametrize("peer,headers,status", [
-    ("172.20.0.2", {}, 201),
-    ("172.20.0.3", {}, 403),
-    ("172.20.0.2", {"Origin": "https://console.test"}, 403),
-    ("172.20.0.2", {"X-Forwarded-For": "172.20.0.2"}, 403),
-    ("172.20.0.2", {"Forwarded": "for=172.20.0.2"}, 403),
-])
-def test_restart_hook_only_accepts_direct_game_container_requests(server, monkeypatch, peer, headers, status):
-    monkeypatch.setattr(server, "SERVER_CONTAINER_NAME", "rust-game.internal")
+@pytest.mark.parametrize("peer", ["172.20.0.2", "172.20.0.3", "10.0.0.5", "fd00::2"])
+def test_internal_rcon_connects_and_reconnects_without_login(server, peer):
+    server.TOKENS.clear()  # Internal clients must work immediately after an admin restart.
+    with TestClient(server.app, base_url="http://admin.internal", client=(peer, 12345)) as internal:
+        for command in ("restart 0", "inventory.giveto 76561198000000000 wood 100"):
+            with internal.websocket_connect("ws://admin.internal/rcon/ws") as socket:
+                assert socket.receive_text() == "hello"
+                socket.send_text(command)
+                assert socket.receive_text() == "command accepted"
+                assert server.test_connections[-1].commands == [command]
+                socket.close()
+                socket.portal.call(server.test_connections[-1].closed_event.wait)
+    assert all(connection.closed for connection in server.test_connections)
+    assert not server.LIMITS.connections
+
+
+@pytest.mark.parametrize("message", ["", "   ", "x" * 16385, "é" * 8193])
+def test_internal_rcon_still_rejects_invalid_commands(server, message):
+    with TestClient(server.app, client=("172.20.0.3", 12345)) as internal:
+        with internal.websocket_connect("/rcon/ws") as socket:
+            assert socket.receive_text() == "hello"
+            socket.send_text(message)
+            with pytest.raises(WebSocketDisconnect):
+                socket.receive_text()
+            assert not server.test_connections[0].commands
+
+
+@pytest.mark.parametrize("peer", ["172.20.0.2", "172.20.0.3", "10.0.0.5", "fd00::2"])
+def test_restart_hook_accepts_internal_containers_without_login_or_dns(server, monkeypatch, peer):
+    server.TOKENS.clear()
 
     async def scenario():
-        async def resolve(host, port, **kwargs):
-            assert host == "rust-game.internal"
-            return [(2, 1, 6, "", ("172.20.0.2", 0))]
+        async def resolve(*args, **kwargs):
+            pytest.fail("Internal requests must not depend on game container DNS")
 
         monkeypatch.setattr(asyncio.get_running_loop(), "getaddrinfo", resolve)
         transport = httpx2.ASGITransport(app=server.app, client=(peer, 12345))
         async with httpx2.AsyncClient(transport=transport, base_url="http://admin.internal") as internal:
-            response = await internal.post("/docker/restart", headers=headers)
-            assert response.status_code == status
-            if status == 201:
-                assert server.test_connections[0].commands == ["restart 0"]
-                assert server.test_connections[0].closed
-            else:
-                assert not server.test_connections
+            response = await internal.post("/docker/restart")
+            assert response.status_code == 201
+            assert server.test_connections[0].commands == ["restart 0"]
+            assert server.test_connections[0].closed
     asyncio.run(scenario())
 
 
-def test_restart_hook_fails_closed_if_game_container_cannot_be_resolved(server, monkeypatch):
-    monkeypatch.setattr(server, "SERVER_CONTAINER_NAME", "rust-game.internal")
-
-    async def scenario():
-        async def resolve(*args, **kwargs):
-            raise OSError("DNS unavailable")
-
-        monkeypatch.setattr(asyncio.get_running_loop(), "getaddrinfo", resolve)
-        async with client(server) as browser:
-            browser.headers.clear()
-            assert (await browser.post("/docker/restart")).status_code == 403
-            assert not server.test_connections
-    asyncio.run(scenario())
+@pytest.mark.parametrize("peer,headers", [
+    ("8.8.8.8", {}),
+    ("2606:4700:4700::1111", {}),
+    ("0.0.0.0", {}),
+    ("::", {}),
+    ("ff02::1", {}),
+    ("invalid", {}),
+    ("172.20.0.2", {"Origin": "https://console.test"}),
+    ("172.20.0.2", {"Origin": "null"}),
+    ("172.20.0.2", {"X-Forwarded-For": "172.20.0.2"}),
+    ("172.20.0.2", {"X-Forwarded-Proto": "https"}),
+    ("172.20.0.2", {"Forwarded": "for=172.20.0.2"}),
+])
+def test_internal_routes_reject_public_browser_and_forwarded_requests(server, peer, headers):
+    with TestClient(server.app, client=(peer, 12345),
+                    cookies={server.AUTH_COOKIE: "owner"}) as caller:
+        assert caller.post("/docker/restart", headers=headers).status_code == 403
+        with pytest.raises(WebSocketDisconnect) as denied:
+            with caller.websocket_connect("/rcon/ws", headers=headers):
+                pytest.fail("Non-internal websocket accepted")
+        assert denied.value.code == 4403
+        assert not server.test_connections
 
 
 def test_login_rotates_host_only_secure_cookie_and_prunes_expired_tokens(server, monkeypatch):

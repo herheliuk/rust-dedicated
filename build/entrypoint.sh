@@ -105,12 +105,10 @@ trap 'curl -fsS -X POST "http://${ADMIN_CONTAINER_NAME}:8000/docker/restart" || 
 curl -fL -- "${CARBON_URL:-https://github.com/CarbonCommunity/Carbon/releases/download/production_build/Carbon.Linux.Release.tar.gz}" \
   | tar -xz
 
-if [ -f ./RustCarbonDedicated ]; then
-  launcher=./RustCarbonDedicated
-elif [ -f ./carbon.sh ]; then
+if [ -f ./carbon.sh ]; then
   launcher=./carbon.sh
 else
-  exit 0
+  launcher=./RustDedicated
 fi
 
 chmod +x "$launcher"

@@ -58,33 +58,41 @@ if mkdir "$LOCKDIR" 2>/dev/null; then
   # [Fix] Error! App '258550' state is 0x6 after update job.
   rm -rf steamapps/*
 
-  bash -c 'bash /home/steam/steamcmd/steamcmd.sh "$@"' steam-update \
+  steamcmd_output="$LOCKDIR/steamcmd.out"
+  mkfifo "$steamcmd_output"
+
+  # Give SteamCMD and its launcher a process group we can stop together.
+  set -m
+  bash /home/steam/steamcmd/steamcmd.sh \
     +force_install_dir "$(pwd)" \
     +login anonymous \
     +app_update "$STEAM_APP_ID" -beta "$STEAM_BETA_BRANCH" validate \
-    +quit 2>&1 | {
-      while IFS= read -r line || [ -n "$line" ]; do
-        printf '%s\n' "$line"
-        case "$line" in
-          *Success!*)
-            echo "ENTRYPINT HANDOFF: Steam update completed successfully; starting the server."
-            rmdir "$LOCKDIR" 2>/dev/null || :
-            exec cat # Keep forwarding output until Steam exits.
-            ;;
-        esac
-      done
-      rmdir "$LOCKDIR" 2>/dev/null || :
-    } &
+    +quit </dev/null >"$steamcmd_output" 2>&1 &
+  steamcmd_pid=$!
+  trap 'kill -KILL -- "-$steamcmd_pid" 2>/dev/null || :; rm -rf "$LOCKDIR"' EXIT
 
-  while [ -d "$LOCKDIR" ]; do sleep 0.1; done
+  while IFS= read -r line || [ -n "$line" ]; do
+    printf '%s\n' "$line"
+    case "$line" in
+      *Success!*)
+        echo "ENTRYPINT HANDOFF: Steam update completed successfully; starting the server."
+        kill -KILL -- "-$steamcmd_pid" 2>/dev/null || :
+        break
+        ;;
+    esac
+  done < "$steamcmd_output"
+  wait "$steamcmd_pid" 2>/dev/null || :
+  set +m
+  rm -f "$steamcmd_output"
+  rmdir "$LOCKDIR" 2>/dev/null || :
   trap - EXIT
 else
-  echo "Waiting up to 30 minutes for the other container to download the update..."
+  echo "Waiting up to 15 minutes for the other container to download the update..."
   WAIT_START=$SECONDS
   UPDATE_TIMED_OUT=0
 
   while [ -d "$LOCKDIR" ]; do
-    if (( SECONDS - WAIT_START >= 1800 )); then
+    if (( SECONDS - WAIT_START >= 900 )); then
       UPDATE_TIMED_OUT=1
       echo "Timed out waiting for the update; starting with the existing server files."
       rm -rf "$LOCKDIR"
@@ -93,6 +101,8 @@ else
     sleep 1
   done
 fi
+
+echo "HERE"
 
 cp -r . "$ORIGINAL_DIR"
 

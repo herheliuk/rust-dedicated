@@ -55,6 +55,9 @@ trap 'exit 143' TERM
 
 if [ "$DOWNLOAD_THE_UPDATE" = 1 ]; then
   echo "Checking for updates to Rust Dedicated Server..."
+elif [ "$DOWNLOAD_THE_UPDATE" = 0 ]; then
+  echo "Waiting 15 seconds for another container to claim the Steam update..."
+  sleep 15
 fi
 
 if [ "$DOWNLOAD_THE_UPDATE" = 1 ] && mkdir "$LOCKDIR" 2>/dev/null; then

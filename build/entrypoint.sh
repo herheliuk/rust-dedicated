@@ -52,7 +52,11 @@ LOCKDIR="updating.lock"
 trap 'exit 130' INT
 trap 'exit 143' TERM
 
+echo "Checking for updates to Rust Dedicated Server..."
+
 if mkdir "$LOCKDIR" 2>/dev/null; then
+  echo "Downloading updates to Rust Dedicated Server..."
+
   trap 'rm -rf "$LOCKDIR"' EXIT
 
   # [Fix] Error! App '258550' state is 0x6 after update job.

@@ -10,11 +10,17 @@ SERVER_SAVE_FILES_FOLDER=/home/steam/rustserver/server/my_server_identity
 
 mkdir -p "$SERVER_LOGS_FOLDER"
 
-# Delete log files older than 54 days
+# Delete log files older than two calendar months.
+read -r current_month current_day current_time <<< "$(date -u '+%Y-%m %d %T')"
+last_day_of_cutoff_month=$(date -u -d "$current_month-01 1 month ago 1 day ago" +%F)
+log_cutoff_day=${last_day_of_cutoff_month##*-}
+if (( 10#$current_day < 10#$log_cutoff_day )); then
+  log_cutoff_day=$current_day
+fi
 find "$SERVER_LOGS_FOLDER" \
   -type f \
   -name "*.log" \
-  -mtime +54 \
+  ! -newermt "${last_day_of_cutoff_month%-*}-$log_cutoff_day $current_time UTC" \
   -delete
 
 ln -sf "$SERVER_LOGS_FILE" "$SERVER_LOGS_FOLDER/last.log"

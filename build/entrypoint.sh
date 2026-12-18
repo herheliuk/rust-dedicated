@@ -56,8 +56,8 @@ trap 'exit 143' TERM
 if [ "$DOWNLOAD_THE_UPDATE" = 1 ]; then
   echo "Checking for updates to Rust Dedicated Server..."
 elif [ "$DOWNLOAD_THE_UPDATE" = 0 ]; then
-  echo "Waiting 15 seconds for another container to claim the Steam update..."
-  sleep 15
+  echo "Waiting 20 seconds for another container to claim the Steam update..."
+  sleep 20
 fi
 
 if [ "$DOWNLOAD_THE_UPDATE" = 1 ] && mkdir "$LOCKDIR" 2>/dev/null; then
@@ -97,12 +97,12 @@ if [ "$DOWNLOAD_THE_UPDATE" = 1 ] && mkdir "$LOCKDIR" 2>/dev/null; then
   rmdir "$LOCKDIR" 2>/dev/null || :
   trap - EXIT
 elif [ -d "$LOCKDIR" ]; then
-  echo "Waiting up to 15 minutes for the other container to download the update..."
+  echo "Waiting up to 20 minutes for the other container to download the update..."
   WAIT_START=$SECONDS
   UPDATE_TIMED_OUT=0
 
   while [ -d "$LOCKDIR" ]; do
-    if (( SECONDS - WAIT_START >= 900 )); then
+    if (( SECONDS - WAIT_START >= 1200 )); then
       UPDATE_TIMED_OUT=1
       echo "Timed out waiting for the update; starting with the existing server files."
       rm -rf "$LOCKDIR"

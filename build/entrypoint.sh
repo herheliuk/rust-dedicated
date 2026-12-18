@@ -102,7 +102,7 @@ else
   done
 fi
 
-echo "HERE"
+echo "Copying updated files to server directory..."
 
 cp -r . "$ORIGINAL_DIR"
 
@@ -110,10 +110,16 @@ cd "$ORIGINAL_DIR"
 
 # Run
 
+echo "Setting up trap to restart the server on exit..."
+
 trap 'curl -fsS -X POST "http://${ADMIN_CONTAINER_NAME}:8000/docker/restart" || :' EXIT
+
+echo "Downloading Carbon..."
 
 curl -vfL -- "${CARBON_URL:-https://github.com/CarbonCommunity/Carbon/releases/download/production_build/Carbon.Linux.Release.tar.gz}" \
   | tar -xz
+
+echo "Starting the server..."
 
 if [ -f ./carbon.sh ]; then
   launcher=./carbon.sh

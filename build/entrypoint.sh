@@ -112,7 +112,7 @@ cd "$ORIGINAL_DIR"
 
 trap 'curl -fsS -X POST "http://${ADMIN_CONTAINER_NAME}:8000/docker/restart" || :' EXIT
 
-curl -fL -- "${CARBON_URL:-https://github.com/CarbonCommunity/Carbon/releases/download/production_build/Carbon.Linux.Release.tar.gz}" \
+curl -vfL -- "${CARBON_URL:-https://github.com/CarbonCommunity/Carbon/releases/download/production_build/Carbon.Linux.Release.tar.gz}" \
   | tar -xz
 
 if [ -f ./carbon.sh ]; then

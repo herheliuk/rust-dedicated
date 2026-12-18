@@ -41,6 +41,7 @@ ORIGINAL_DIR="$(pwd)"
 
 STEAM_APP_ID=258550
 STEAM_BETA_BRANCH="${STEAM_BETA_BRANCH:-public}"
+DOWNLOAD_THE_UPDATE="${DOWNLOAD_THE_UPDATE:-1}"
 
 UPDATE_DIR="../new_version/$STEAM_APP_ID/$STEAM_BETA_BRANCH"
 
@@ -52,9 +53,11 @@ LOCKDIR="updating.lock"
 trap 'exit 130' INT
 trap 'exit 143' TERM
 
-echo "Checking for updates to Rust Dedicated Server..."
+if [ "$DOWNLOAD_THE_UPDATE" = 1 ]; then
+  echo "Checking for updates to Rust Dedicated Server..."
+fi
 
-if mkdir "$LOCKDIR" 2>/dev/null; then
+if [ "$DOWNLOAD_THE_UPDATE" = 1 ] && mkdir "$LOCKDIR" 2>/dev/null; then
   echo "Downloading updates to Rust Dedicated Server..."
 
   trap 'rm -rf "$LOCKDIR"' EXIT
@@ -90,7 +93,7 @@ if mkdir "$LOCKDIR" 2>/dev/null; then
   rm -f "$steamcmd_output"
   rmdir "$LOCKDIR" 2>/dev/null || :
   trap - EXIT
-else
+elif [ -d "$LOCKDIR" ]; then
   echo "Waiting up to 15 minutes for the other container to download the update..."
   WAIT_START=$SECONDS
   UPDATE_TIMED_OUT=0

@@ -120,7 +120,7 @@ fi
 
 echo "Copying updated files to server directory..."
 
-cp -r . "$ORIGINAL_DIR"
+rsync -a --stats ./ "$ORIGINAL_DIR/"
 
 cd "$ORIGINAL_DIR"
 

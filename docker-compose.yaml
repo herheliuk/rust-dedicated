@@ -18,8 +18,6 @@ services:
       WIPE_SERVER_SAVE_FILES: 1 # SET ZERO TO KEEP BLUEPRINTS
 
     volumes:
-      - server_build:/home/steam/rustserver/
-
       - new_server_build:/home/steam/new_version
       
       - server_data:/home/steam/rustserver/server/
@@ -111,8 +109,6 @@ services:
     restart: unless-stopped
 
 volumes:
-  server_build:
-
   new_server_build:
   # for running multiple servers; docker volume create new_server_build
     external: true

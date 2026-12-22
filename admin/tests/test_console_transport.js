@@ -8,7 +8,7 @@ const html = fs.readFileSync(path.join(__dirname, "../templates/index.html"), "u
 const script = html.match(/<script\b[^>]*>([\s\S]*?)<\/script>/)[1];
 const settle = () => new Promise(resolve => setImmediate(resolve));
 
-function browser({ connectStatus = 200, messagesStatus = 200 } = {}) {
+function browser({ connectStatus = 200, messagesStatus = 200, commandResponse } = {}) {
     let now = 0;
     let timerId = 0;
     let deliveredMessages = false;
@@ -47,8 +47,11 @@ function browser({ connectStatus = 200, messagesStatus = 200 } = {}) {
         requestAnimationFrame: callback => callback(),
         ResizeObserver: class { observe() {} },
         WebSocket: class {
+            static OPEN = 1;
+            readyState = 0;
             constructor(url) { this.url = url; sockets.push(this); }
-            close() { this.onclose?.(); }
+            open() { this.readyState = 1; this.onopen(); }
+            close() { this.readyState = 3; this.onclose?.(); }
             send(raw) { this.sent = JSON.parse(raw); }
         },
         fetch: async (url, options) => {
@@ -61,12 +64,13 @@ function browser({ connectStatus = 200, messagesStatus = 200 } = {}) {
                 if (messagesStatus !== 200) return response(messagesStatus);
                 if (!deliveredMessages) {
                     deliveredMessages = true;
-                    return response(200, { messages: ["fallback message"] });
+                    return response(200, { messages: ["polling message"] });
                 }
                 return new Promise((resolve, reject) => {
                     options.signal.addEventListener("abort", () => reject(new Error("Aborted")), { once: true });
                 });
             }
+            if (url.endsWith("/command")) await commandResponse;
             return response(204);
         },
         setTimeout(callback, delay) { const id = ++timerId; timers.set(id, { callback, delay }); return id; },
@@ -88,9 +92,38 @@ function browser({ connectStatus = 200, messagesStatus = 200 } = {}) {
     };
 }
 
-test("WebSocket remains primary and Clear preserves the five-second boundary", () => {
+test("polling starts first and switches to WebSocket after it opens", async () => {
     const page = browser();
-    page.sockets[0].onopen();
+    assert.equal(page.requests[0].url, "/console/poll/connect");
+    assert.equal(page.sockets.length, 0);
+    await settle();
+    assert.ok(page.messages().includes("polling message"));
+    const poll = page.requests.at(-1);
+    assert.equal(poll.url, "/console/poll/messages");
+    assert.equal(poll.options.signal.aborted, false);
+    assert.equal(page.elements.get("command").disabled, false);
+
+    const socket = page.sockets[0];
+    socket.open();
+    await settle();
+    assert.equal(poll.options.signal.aborted, true);
+    const disconnect = page.requests.at(-1);
+    assert.equal(disconnect.url, "/console/poll/disconnect");
+    assert.equal(disconnect.options.headers["X-RCON-Session"], "owned-session");
+
+    socket.onmessage({ data: "websocket message" });
+    assert.ok(page.messages().includes("websocket message"));
+    page.elements.get("command").value = "status";
+    await page.context.sendCommand();
+    assert.deepEqual(socket.sent, { Message: "status" });
+    assert.equal(page.requests.at(-1), disconnect);
+    page.stop();
+});
+
+test("Clear preserves the five-second boundary", async () => {
+    const page = browser();
+    await settle();
+    page.sockets[0].open();
     page.context.logMessage("old");
     page.setTime(5000);
     page.context.logMessage("boundary");
@@ -98,17 +131,16 @@ test("WebSocket remains primary and Clear preserves the five-second boundary", (
     page.sockets[0].onmessage({ data: "recent" });
     page.context.clearConsole();
     assert.deepEqual(page.messages(), ["boundary", "recent"]);
-    assert.equal(page.requests.length, 0);
     page.stop();
 });
 
-test("WebSocket error falls back once, polls messages, and sends authenticated commands", async () => {
+test("a WebSocket error leaves polling active and commands authenticated", async () => {
     const page = browser();
+    await settle();
     page.sockets[0].onerror();
     page.sockets[0].onclose();
-    await settle();
     assert.equal(page.requests.filter(request => request.url.endsWith("/connect")).length, 1);
-    assert.ok(page.messages().includes("fallback message"));
+    assert.equal(page.requests.at(-1).options.signal.aborted, false);
     page.elements.get("command").value = "status";
     await page.context.sendCommand();
     const command = page.requests.find(request => request.url.endsWith("/command"));
@@ -120,46 +152,85 @@ test("WebSocket error falls back once, polls messages, and sends authenticated c
     await settle();
 });
 
-test("a stalled WebSocket automatically falls back after eight seconds", async () => {
+test("a stalled WebSocket is closed after eight seconds while polling continues", async () => {
     const page = browser();
-    page.runTimer(8000);
     await settle();
-    assert.ok(page.messages().includes("fallback message"));
+    page.runTimer(8000);
+    assert.equal(page.sockets[0].readyState, 3);
+    page.sockets[0].onopen();
+    assert.equal(page.requests.at(-1).options.signal.aborted, false);
     page.stop();
     await settle();
 });
 
+test("switching waits for an in-flight polling command", async () => {
+    let completeCommand;
+    const commandResponse = new Promise(resolve => { completeCommand = resolve; });
+    const page = browser({ commandResponse });
+    await settle();
+    page.elements.get("command").value = "status";
+    const sent = page.context.sendCommand();
+    const command = page.requests.at(-1);
+    page.sockets[0].open();
+    assert.equal(page.requests.at(-1), command);
+    assert.equal(command.options.signal.aborted, false);
+
+    completeCommand();
+    await sent;
+    assert.ok(page.messages().includes("> status"));
+    assert.equal(page.requests.at(-1).url, "/console/poll/disconnect");
+    page.stop();
+});
+
+test("a dropped WebSocket restores polling immediately and probes again after five seconds", async () => {
+    const page = browser();
+    await settle();
+    const socket = page.sockets[0];
+    socket.open();
+    socket.onclose();
+    await settle();
+    assert.equal(page.requests.filter(request => request.url.endsWith("/connect")).length, 2);
+    assert.equal(page.requests.at(-1).url, "/console/poll/messages");
+    assert.equal(page.elements.get("command").disabled, false);
+    assert.equal(page.sockets.length, 1);
+    page.runTimer(5000);
+    assert.equal(page.sockets.length, 2);
+    page.stop();
+});
+
 test("a lost login after container restart redirects to login", async () => {
     const page = browser({ connectStatus: 401 });
-    page.sockets[0].onerror();
     await settle();
     assert.equal(page.location.href, "/login");
+    assert.equal(page.sockets.length, 0);
     page.stop();
 });
 
 test("login revocation while polling redirects to login", async () => {
     const page = browser({ messagesStatus: 401 });
-    page.sockets[0].onerror();
     await settle();
     assert.equal(page.location.href, "/login");
+    assert.equal(page.sockets[0].readyState, 3);
     page.stop();
 });
 
 test("temporary upstream failures automatically reconnect without a button", async () => {
     const page = browser({ connectStatus: 503 });
-    page.sockets[0].onerror();
     await settle();
     assert.equal(page.location.href, "https://console.test/");
     page.runTimer(5000);
-    assert.equal(page.sockets.length, 2);
+    assert.equal(page.requests.filter(request => request.url.endsWith("/connect")).length, 2);
     assert.doesNotMatch(html, /id="reconnect"|reconnectBtn|onclick="reconnect\(\)"/);
     page.stop();
 });
 
-test("restoring the page from browser history reconnects automatically", () => {
+test("restoring the page from browser history reconnects through polling", async () => {
     const page = browser();
+    await settle();
     page.windowHandlers.get("pagehide")();
     page.windowHandlers.get("pageshow")({ persisted: true });
+    assert.equal(page.requests.filter(request => request.url.endsWith("/connect")).length, 2);
+    await settle();
     assert.equal(page.sockets.length, 2);
     page.stop();
 });

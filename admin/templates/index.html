@@ -89,11 +89,13 @@ let history = [];
 let historyIndex = -1;
 let pendingInput = "";
 let ws;
+let webSocketTimer;
 let reconnectTimer;
 let connectionAttempt = 0;
 let transport = null;
 let pollSession = null;
 let pollController = null;
+let pendingPollCommands = 0;
 
 try {
     const saved = JSON.parse(localStorage.getItem("rconCommandHistory") || "[]");
@@ -179,21 +181,7 @@ const resizeObserver = new ResizeObserver(updateScrollBtnPosition);
 resizeObserver.observe(inputArea);
 resizeObserver.observe(consoleContainer);
 
-function setConnected(name) {
-    transport = name;
-    logMessage("[Connected to RCON]", "sent");
-    commandInput.disabled = false;
-    commandInput.placeholder = "Type a Rust RCON command...";
-}
-
-function stopTransport() {
-    connectionAttempt++;
-    transport = null;
-    clearTimeout(reconnectTimer);
-    if (ws) {
-        ws.close();
-        ws = null;
-    }
+function stopPolling() {
     if (pollController) pollController.abort();
     pollController = null;
     if (pollSession) {
@@ -203,6 +191,23 @@ function stopTransport() {
         }).catch(() => {});
         pollSession = null;
     }
+}
+
+function closeWebSocket() {
+    clearTimeout(webSocketTimer);
+    const socket = ws;
+    ws = null;
+    if (socket) socket.close();
+}
+
+function stopTransport() {
+    connectionAttempt++;
+    transport = null;
+    commandInput.disabled = true;
+    clearTimeout(reconnectTimer);
+    closeWebSocket();
+    stopPolling();
+    pendingPollCommands = 0;
 }
 
 async function pollRequest(path, controller, session = null, message = null) {
@@ -230,69 +235,76 @@ async function pollRequest(path, controller, session = null, message = null) {
 function connectionFailed(attempt, error) {
     if (attempt !== connectionAttempt) return;
     stopTransport();
-    commandInput.disabled = true;
     commandInput.placeholder = "Disconnected from RCON";
     if (error && (error.status === 401 || error.status === 403)) {
         window.location.href = "/login";
         return;
     }
     logMessage("[Disconnected; retrying connection...]", "error");
-    reconnectTimer = setTimeout(connectWebSocket, 5000);
+    reconnectTimer = setTimeout(connect, 5000);
 }
 
-async function connectPolling(attempt) {
+async function connectPolling(attempt, probeDelay) {
     const controller = new AbortController();
     pollController = controller;
     try {
         const result = await pollRequest("connect", controller);
         if (attempt !== connectionAttempt) return;
         pollSession = result.session;
-        setConnected("polling");
-        while (attempt === connectionAttempt) {
+        transport = "polling";
+        logMessage("[Connected to RCON]", "sent");
+        commandInput.disabled = false;
+        commandInput.placeholder = "Type a Rust RCON command...";
+        if (probeDelay) webSocketTimer = setTimeout(probeWebSocket, probeDelay);
+        else probeWebSocket();
+        while (attempt === connectionAttempt && transport === "polling") {
             const result = await pollRequest("messages", controller, pollSession);
-            if (attempt !== connectionAttempt) return;
+            if (attempt !== connectionAttempt || transport !== "polling") return;
             for (const message of result.messages) logMessage(message, "info");
         }
     } catch (error) {
-        connectionFailed(attempt, error);
+        if (transport !== "websocket") connectionFailed(attempt, error);
     }
 }
 
-function connectWebSocket() {
-    stopTransport();
-    const attempt = connectionAttempt;
-    commandInput.disabled = true;
-    let fallingBack = false;
-    let timeout;
-    const fallback = () => {
-        if (attempt !== connectionAttempt || fallingBack) return;
-        fallingBack = true;
-        clearTimeout(timeout);
-        transport = null;
-        commandInput.disabled = true;
-        if (ws) ws.close();
-        logMessage("[Connecting through fallback...]", "info");
-        connectPolling(attempt);
-    };
+function switchToWebSocket() {
+    if (!ws || ws.readyState !== WebSocket.OPEN || transport !== "polling" || pendingPollCommands) return;
+    transport = "websocket";
+    stopPolling();
+}
+
+function probeWebSocket() {
+    let socket;
     try {
-        ws = new WebSocket(`wss://${window.location.host}/`);
-        timeout = setTimeout(fallback, 8000);
-        ws.onmessage = e => {
-            if (attempt === connectionAttempt && !fallingBack) logMessage(e.data, "info");
-        };
-        ws.onopen = () => {
-            if (attempt !== connectionAttempt || fallingBack) return;
-            clearTimeout(timeout);
-            setConnected("websocket");
-        };
-        ws.onclose = fallback;
-        ws.onerror = fallback;
+        socket = new WebSocket(`wss://${window.location.host}/`);
     } catch {
-        fallback();
+        return;
     }
+    ws = socket;
+    const socketFailed = () => {
+        if (ws !== socket) return;
+        closeWebSocket();
+        if (transport === "websocket") connect(5000);
+    };
+    webSocketTimer = setTimeout(socketFailed, 8000);
+    socket.onclose = socketFailed;
+    socket.onerror = socketFailed;
+    socket.onopen = () => {
+        if (ws !== socket) return;
+        clearTimeout(webSocketTimer);
+        switchToWebSocket();
+    };
+    socket.onmessage = e => {
+        if (ws === socket && transport === "websocket") logMessage(e.data, "info");
+    };
 }
 
-connectWebSocket();
+function connect(probeDelay = 0) {
+    stopTransport();
+    connectPolling(connectionAttempt, probeDelay);
+}
+
+connect();
 
 async function sendCommand() {
     const cmd = commandInput.value.trim();
@@ -302,9 +314,11 @@ async function sendCommand() {
         return;
     }
     const attempt = connectionAttempt;
+    const usingPolling = transport === "polling";
+    if (usingPolling) pendingPollCommands++;
     commandInput.value = "";
     try {
-        if (transport === "polling") {
+        if (usingPolling) {
             await pollRequest("command", pollController, pollSession, cmd);
         } else {
             ws.send(JSON.stringify({ Message: cmd }));
@@ -316,12 +330,17 @@ async function sendCommand() {
     } catch (error) {
         logMessage("[Could not confirm command delivery; check before sending again]", "error");
         connectionFailed(attempt, error);
+    } finally {
+        if (usingPolling && attempt === connectionAttempt) {
+            pendingPollCommands--;
+            switchToWebSocket();
+        }
     }
 }
 
 window.addEventListener("pagehide", stopTransport);
 window.addEventListener("pageshow", event => {
-    if (event.persisted) connectWebSocket();
+    if (event.persisted) connect();
 });
 
 commandInput.addEventListener("keydown", e => {

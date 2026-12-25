@@ -12,6 +12,7 @@ function browser({ connectStatus = 200, messagesStatus = 200, commandResponse, s
     let now = 0;
     let timerId = 0;
     let deliveredMessages = false;
+    let resolvePendingPoll;
     let selection = null;
     const timers = new Map();
     const requests = [];
@@ -88,6 +89,7 @@ function browser({ connectStatus = 200, messagesStatus = 200, commandResponse, s
                     return response(200, { messages: ["polling message"] });
                 }
                 return new Promise((resolve, reject) => {
+                    resolvePendingPoll = messages => resolve(response(200, { messages }));
                     options.signal.addEventListener("abort", () => reject(new Error("Aborted")), { once: true });
                 });
             }
@@ -104,6 +106,7 @@ function browser({ connectStatus = 200, messagesStatus = 200, commandResponse, s
     vm.runInContext(script, context);
     return {
         context, requests, sockets, openedTabs, elements, location, windowHandlers,
+        completePoll(...messages) { resolvePendingPoll(messages); },
         selectConsoleText(text) {
             const node = elements.get("console-content");
             selection = text ? { anchorNode: node, focusNode: node, toString: () => text } : null;
@@ -124,7 +127,7 @@ function browser({ connectStatus = 200, messagesStatus = 200, commandResponse, s
     };
 }
 
-test("polling starts first and switches to WebSocket after it opens", async () => {
+test("switching to WebSocket closes the outstanding poll after five seconds", async () => {
     const page = browser();
     assert.equal(page.requests[0].url, "/console/poll/connect");
     assert.equal(page.sockets.length, 0);
@@ -138,17 +141,38 @@ test("polling starts first and switches to WebSocket after it opens", async () =
     const socket = page.sockets[0];
     socket.open();
     await settle();
-    assert.equal(poll.options.signal.aborted, true);
-    const disconnect = page.requests.at(-1);
-    assert.equal(disconnect.url, "/console/poll/disconnect");
-    assert.equal(disconnect.options.headers["X-RCON-Session"], "owned-session");
+    assert.equal(poll.options.signal.aborted, false);
+    assert.equal(page.requests.at(-1), poll);
 
     socket.onmessage({ data: "websocket message" });
     assert.ok(page.messages().includes("websocket message"));
     page.elements.get("command").value = "status";
     await page.context.sendCommand();
     assert.deepEqual(socket.sent, { Message: "status" });
+    assert.equal(page.requests.at(-1), poll);
+
+    page.runTimer(5000);
+    await settle();
+    assert.equal(poll.options.signal.aborted, true);
+    const disconnect = page.requests.at(-1);
+    assert.equal(disconnect.url, "/console/poll/disconnect");
+    assert.equal(disconnect.options.headers["X-RCON-Session"], "owned-session");
+    page.stop();
     assert.equal(page.requests.at(-1), disconnect);
+});
+
+test("a poll can finish during the WebSocket handoff without starting another poll", async () => {
+    const page = browser();
+    await settle();
+    const requestCount = page.requests.length;
+    page.sockets[0].open();
+    page.completePoll("final polling message");
+    await settle();
+    assert.ok(page.messages().includes("final polling message"));
+    assert.equal(page.requests.length, requestCount);
+
+    page.runTimer(5000);
+    assert.equal(page.requests.at(-1).url, "/console/poll/disconnect");
     page.stop();
 });
 
@@ -212,6 +236,8 @@ test("polling sends a batch in order before switching to WebSocket", async () =>
     await sent;
     assert.deepEqual(page.commands(), ["status", 'say "hello; world"', "fps"]);
     assert.deepEqual(page.messages().filter(line => line.startsWith(">")), ["> status", '> say "hello; world"', "> fps"]);
+    assert.equal(page.requests.at(-1).url, "/console/poll/command");
+    page.runTimer(5000);
     assert.equal(page.requests.at(-1).url, "/console/poll/disconnect");
     page.stop();
 });

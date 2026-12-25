@@ -227,6 +227,7 @@ let connectionAttempt = 0;
 let transport = null;
 let pollSession = null;
 let pollController = null;
+let pollDisconnectTimer;
 let pendingPollCommands = 0;
 let commandQueue = null;
 let firstConnection = true;
@@ -741,6 +742,7 @@ resizeObserver.observe(inputArea);
 resizeObserver.observe(consoleContainer);
 
 function stopPolling() {
+    clearTimeout(pollDisconnectTimer);
     if (pollController) pollController.abort();
     pollController = null;
     if (pollSession) {
@@ -829,7 +831,7 @@ async function connectPolling(attempt, probeDelay) {
         else probeWebSocket();
         while (attempt === connectionAttempt && transport === "polling") {
             const result = await pollRequest("messages", controller, pollSession);
-            if (attempt !== connectionAttempt || transport !== "polling") return;
+            if (attempt !== connectionAttempt || controller.signal.aborted) return;
             for (const message of result.messages) logMessage(message, "info");
         }
     } catch (error) {
@@ -840,7 +842,7 @@ async function connectPolling(attempt, probeDelay) {
 function switchToWebSocket() {
     if (!ws || ws.readyState !== WebSocket.OPEN || transport !== "polling" || pendingPollCommands) return;
     transport = "websocket";
-    stopPolling();
+    pollDisconnectTimer = setTimeout(stopPolling, 5000);
 }
 
 function probeWebSocket() {

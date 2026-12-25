@@ -15,7 +15,7 @@ body{display:flex;flex-direction:column;overflow:hidden}
 .console-line{background:#111;color:#ddd;padding:.6rem .8rem;border:.08rem solid #333;border-radius:.4rem;margin:.4rem 0;font-size:1rem;line-height:1.4;word-break:normal;overflow-x:auto;white-space:pre}
 #input-area{display:grid;gap:.5rem;padding:.65rem;background:#141414}
 #composer{position:relative;display:flex;gap:.5rem;min-width:0}
-#command,#startup-commands{box-sizing:border-box;padding:.7rem .8rem;background:#222;color:#fff;border:1px solid #3b3b3b;border-radius:.45rem;font:inherit;min-width:0}
+#command,#startup-commands,#steam-id{box-sizing:border-box;padding:.7rem .8rem;background:#222;color:#fff;border:1px solid #3b3b3b;border-radius:.45rem;font:inherit;min-width:0}
 #command{flex:1}
 #command:disabled{opacity:.5;cursor:not-allowed}
 button:focus-visible,input:focus-visible{outline:2px solid #f7b178;outline-offset:2px}
@@ -23,10 +23,10 @@ button:focus-visible,input:focus-visible{outline:2px solid #f7b178;outline-offse
 .tool-button,.dialog-button{padding:.55rem .75rem;border:1px solid #46413b;border-radius:.45rem;background:#2b2723;color:#f3e8de;font:600 .85rem system-ui,sans-serif;cursor:pointer}
 .tool-button:hover,.dialog-button:hover{background:#3b3028}
 #format-toggle[aria-expanded="true"],.dialog-button.primary{background:#f7b178;border-color:#f7b178;color:#26170d}
-#format-panel,#settings-dialog{box-sizing:border-box;border:1px solid #514237;border-radius:.75rem;background:#211e1b;color:#f3e8de;box-shadow:0 .65rem 2rem #0009;font: .9rem/1.45 system-ui,sans-serif}
+#format-panel,.console-dialog{box-sizing:border-box;border:1px solid #514237;border-radius:.75rem;background:#211e1b;color:#f3e8de;box-shadow:0 .65rem 2rem #0009;font: .9rem/1.45 system-ui,sans-serif}
 #format-panel{position:absolute;z-index:1100;right:0;bottom:calc(100% + .55rem);width:min(23rem,100%);max-height:55vh;max-height:55dvh;overflow:auto;padding:.85rem}
-#format-panel h2,#settings-dialog h2{margin:0;font-size:1.1rem;line-height:1.25}
-#format-panel p,#settings-dialog p{margin:.35rem 0;color:#c7b9ad}
+#format-panel h2,.console-dialog h2{margin:0;font-size:1.1rem;line-height:1.25}
+#format-panel p,.console-dialog p{margin:.35rem 0;color:#c7b9ad}
 #format-fields{border:0;min-width:0;margin:.65rem 0 0;padding:0}
 #format-fields:disabled{opacity:.45}
 #emoji-list{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:.3rem}
@@ -44,16 +44,16 @@ button:focus-visible,input:focus-visible{outline:2px solid #f7b178;outline-offse
 .preview-label{color:#e7ae85;font:600 .75rem system-ui,sans-serif}
 #chat-preview-content{flex:1;min-width:10rem;max-height:6rem;overflow:auto;font: .95rem/1.5 system-ui,sans-serif;overflow-wrap:anywhere;white-space:pre-wrap}
 .preview-emoji{padding-inline:.1em}
-#settings-dialog{width:min(28rem,calc(100% - 2rem));padding:1.25rem}
-#settings-dialog::backdrop{background:#000a}
-#settings-form{display:grid;gap:.8rem}
+.console-dialog{width:min(28rem,calc(100% - 2rem));padding:1.25rem}
+.console-dialog::backdrop{background:#000a}
+.dialog-form{display:grid;gap:.8rem}
 .settings-toggle{display:flex;align-items:center;gap:.55rem}
 #startup-enabled{margin:0;width:1.1rem;height:1.1rem;accent-color:#f7b178}
-.settings-field{display:grid;gap:.3rem}
+.dialog-field{display:grid;gap:.3rem}
 .dialog-actions{display:flex;justify-content:flex-end;gap:.5rem}
-#settings-dialog #settings-error{margin:0;color:#ff9d96}
-#button-container { position: absolute; top: .8rem; right: .8rem; display: flex; gap: .5rem; z-index: 1200; }
-#button-container button { padding: .5rem .9rem; border: none; border-radius: .3rem; cursor: pointer; font-size: .9rem; transition: background .2s, transform .2s; user-select: none; touch-action: manipulation; }
+.console-dialog .dialog-error{margin:0;color:#ff9d96}
+#button-container { position: absolute; top: .8rem; right: .8rem; display: flex; flex-wrap: wrap; justify-content: flex-end; max-width: calc(100% - 5rem); gap: .5rem; z-index: 1200; }
+#button-container button { padding: .5rem .9rem; border: none; border-radius: .3rem; cursor: pointer; font-size: .9rem; transition: background .2s, transform .2s; user-select: none; touch-action: manipulation; white-space: nowrap; }
 #l-button-container { position: absolute; top: .8rem; left: .8rem; display: flex; gap: .5rem; z-index: 1200; }
 #l-button-container button { padding: .5rem .9rem; border: none; border-radius: .3rem; cursor: pointer; font-size: .9rem; transition: background .2s, transform .2s; user-select: none; touch-action: manipulation; }
 #logout { background: #a33; color: #fff; }
@@ -62,6 +62,8 @@ button:focus-visible,input:focus-visible{outline:2px solid #f7b178;outline-offse
 #clear:hover { background: #666; }
 #settings { background: #342920; color: #ffe0c9; }
 #settings:hover { background: #513b2b; }
+#show-on-steam { background: #253546; color: #e5f1ff; }
+#show-on-steam:hover { background: #354b61; }
 #back-to-original_page { background: #222; color: #fff; }
 #back-to-original_page:hover { background: #333; }
 pre.json{white-space:pre;overflow-x:auto;background:#111;padding:.4rem;border:.08rem solid #333;border-radius:.3rem;margin:.3rem 0}
@@ -99,6 +101,7 @@ pre.json{white-space:pre;overflow-x:auto;background:#111;padding:.4rem;border:.0
 </div>
 <div id="button-container">
     <button id="settings" type="button" aria-haspopup="dialog">Settings</button>
+    <button id="show-on-steam" type="button">Show on Steam</button>
     <button id="clear">Clear</button>
     <button id="logout">Logout</button>
 </div>
@@ -132,19 +135,33 @@ pre.json{white-space:pre;overflow-x:auto;background:#111;padding:.4rem;border:.0
         <div id="chat-preview-content"></div>
     </aside>
 </div>
-<dialog id="settings-dialog" aria-labelledby="settings-title">
-    <form id="settings-form">
+<dialog id="settings-dialog" class="console-dialog" aria-labelledby="settings-title">
+    <form id="settings-form" class="dialog-form">
         <h2 id="settings-title">RCON settings</h2>
         <label class="settings-toggle"><input type="checkbox" id="startup-enabled" autofocus> Send commands on first connection</label>
-        <label class="settings-field" for="startup-commands">
+        <label class="dialog-field" for="startup-commands">
             Startup commands
             <input type="text" id="startup-commands" value="fps" autocomplete="off" spellcheck="false" aria-describedby="startup-hint">
         </label>
         <p id="startup-hint">Runs once when you open the console. Separate commands with <code>;</code> to send them in order.</p>
-        <p id="settings-error" role="alert" hidden></p>
+        <p id="settings-error" class="dialog-error" role="alert" hidden></p>
         <div class="dialog-actions">
             <button id="cancel-settings" class="dialog-button" type="button">Cancel</button>
             <button class="dialog-button primary" type="submit">Save settings</button>
+        </div>
+    </form>
+</dialog>
+<dialog id="steam-dialog" class="console-dialog" aria-labelledby="steam-title">
+    <form id="steam-form" class="dialog-form">
+        <h2 id="steam-title">Show on Steam</h2>
+        <label class="dialog-field" for="steam-id">
+            Steam ID
+            <input type="text" id="steam-id" inputmode="numeric" autocomplete="off" spellcheck="false" aria-describedby="steam-error" autofocus>
+        </label>
+        <p id="steam-error" class="dialog-error" role="alert" hidden>Enter a 17-digit Steam ID of 76561197960265728 or higher.</p>
+        <div class="dialog-actions">
+            <button id="cancel-steam" class="dialog-button" type="button">Cancel</button>
+            <button class="dialog-button primary" type="submit">Open profile</button>
         </div>
     </form>
 </dialog>
@@ -170,6 +187,10 @@ const settingsDialog = document.getElementById("settings-dialog");
 const startupEnabled = document.getElementById("startup-enabled");
 const startupInput = document.getElementById("startup-commands");
 const settingsError = document.getElementById("settings-error");
+const steamButton = document.getElementById("show-on-steam");
+const steamDialog = document.getElementById("steam-dialog");
+const steamIdInput = document.getElementById("steam-id");
+const steamError = document.getElementById("steam-error");
 
 const emojis = new Map([
     [":angry:", "😠"], [":coffeecan:", "🥫"], [":eyebrow:", "🤨"], [":funny:", "😜"],
@@ -592,6 +613,59 @@ document.getElementById("settings-form").addEventListener("submit", event => {
     settingsError.hidden = false;
 });
 
+function selectedSteamId() {
+    let text;
+    if (document.activeElement === commandInput && commandInput.selectionStart < commandInput.selectionEnd) {
+        text = commandInput.value.slice(commandInput.selectionStart, commandInput.selectionEnd);
+    } else {
+        const selection = window.getSelection();
+        if (!selection || selection.isCollapsed || !consoleContent.contains(selection.anchorNode)
+                || !consoleContent.contains(selection.focusNode)) return "";
+        text = selection.toString();
+    }
+    const selected = text.trim();
+    if (/^\d+$/.test(selected)) return selected;
+    const ids = selected.match(/\b\d{17}\b/g);
+    return ids?.length === 1 ? ids[0] : "";
+}
+
+function openSteamProfile(steamId) {
+    if (!/^\d{17}$/.test(steamId) || BigInt(steamId) < 76561197960265728n) return false;
+    window.open(`https://steamcommunity.com/profiles/${steamId}`, "_blank", "noopener,noreferrer");
+    return true;
+}
+
+function showSteamError(visible) {
+    steamError.hidden = !visible;
+    steamIdInput.setAttribute("aria-invalid", String(visible));
+}
+
+let steamSelection = "";
+steamButton.addEventListener("pointerdown", () => { steamSelection = selectedSteamId(); });
+steamButton.addEventListener("click", event => {
+    const selected = (event.detail > 0 && steamSelection) || selectedSteamId();
+    steamSelection = "";
+    showFormatPanel(false);
+    if (selected && openSteamProfile(selected)) return;
+    steamIdInput.value = selected;
+    showSteamError(Boolean(selected));
+    steamDialog.showModal();
+});
+steamIdInput.addEventListener("input", () => showSteamError(false));
+document.getElementById("cancel-steam").addEventListener("click", () => steamDialog.close());
+document.getElementById("steam-form").addEventListener("submit", event => {
+    event.preventDefault();
+    if (openSteamProfile(steamIdInput.value.trim())) steamDialog.close();
+    else {
+        showSteamError(true);
+        steamIdInput.focus();
+    }
+});
+
+function consoleDialogOpen() {
+    return settingsDialog.open || steamDialog.open;
+}
+
 function syntaxHighlight(json) {
     json = json.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
     return json.replace(
@@ -902,7 +976,7 @@ commandInput.addEventListener("keydown", e => {
 });
 
 document.addEventListener("keydown", e => {
-    if (settingsDialog.open || e.isComposing) return;
+    if (consoleDialogOpen() || e.isComposing) return;
     if (e.key === "Escape") {
         if (!formatPanel.hidden) {
             showFormatPanel(false);
@@ -927,7 +1001,7 @@ document.addEventListener("keydown", e => {
 });
 
 document.addEventListener("paste", e => {
-    if (settingsDialog.open || !formatPanel.hidden || commandInput.disabled
+    if (consoleDialogOpen() || !formatPanel.hidden || commandInput.disabled
             || e.target.closest?.("input, textarea, [contenteditable]")) return;
     const text = (e.clipboardData || window.clipboardData).getData("text");
     commandInput.focus();
@@ -1026,7 +1100,7 @@ function clearConsole() {
 updateScrollBtnPosition();
 
 document.addEventListener("keydown", (e) => {
-    if (settingsDialog.open || !formatPanel.hidden) return;
+    if (consoleDialogOpen() || !formatPanel.hidden) return;
     const isClear = (e.metaKey && e.key.toLowerCase() === "k") ||
                     (e.ctrlKey && e.key.toLowerCase() === "k");
 

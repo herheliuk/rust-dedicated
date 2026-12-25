@@ -12,9 +12,11 @@ function browser({ connectStatus = 200, messagesStatus = 200, commandResponse, s
     let now = 0;
     let timerId = 0;
     let deliveredMessages = false;
+    let selection = null;
     const timers = new Map();
     const requests = [];
     const sockets = [];
+    const openedTabs = [];
     const elements = new Map();
     const windowHandlers = new Map();
     function element() {
@@ -35,6 +37,7 @@ function browser({ connectStatus = 200, messagesStatus = 200, commandResponse, s
             getBoundingClientRect: () => ({ bottom: 600 }),
             scrollHeight: 0, scrollTop: 0, clientHeight: 600,
             appendChild(child) { this.children.push(child); child.parent = this; },
+            contains(node) { return node === this || this.children.some(child => child.contains(node)); },
             replaceChildren(...children) { this.children = children; },
             remove() { this.parent.children.splice(this.parent.children.indexOf(this), 1); }
         };
@@ -55,6 +58,8 @@ function browser({ connectStatus = 200, messagesStatus = 200, commandResponse, s
         },
         window: {
             innerHeight: 600, location,
+            getSelection: () => selection,
+            open(...args) { openedTabs.push(args); },
             addEventListener(type, handler) { windowHandlers.set(type, handler); }
         },
         localStorage: { getItem: key => storage.get(key) ?? null, setItem: (key, value) => storage.set(key, value) },
@@ -98,7 +103,11 @@ function browser({ connectStatus = 200, messagesStatus = 200, commandResponse, s
     });
     vm.runInContext(script, context);
     return {
-        context, requests, sockets, elements, location, windowHandlers,
+        context, requests, sockets, openedTabs, elements, location, windowHandlers,
+        selectConsoleText(text) {
+            const node = elements.get("console-content");
+            selection = text ? { anchorNode: node, focusNode: node, toString: () => text } : null;
+        },
         setTime(value) { now = value; },
         messages() { return elements.get("console-content").children.map(line => line.textContent); },
         commands() {
@@ -441,6 +450,39 @@ test("buttons work without inline handlers and Back rejects script URLs", () => 
     back.dataset.url = "https://example.test/";
     back.listeners.get("click")();
     assert.equal(page.location.href, "https://example.test/");
+    page.stop();
+});
+
+test("Show on Steam validates a typed ID without losing 64-bit precision", () => {
+    const page = browser();
+    page.elements.get("show-on-steam").listeners.get("click")({ detail: 1 });
+    const dialog = page.elements.get("steam-dialog");
+    const input = page.elements.get("steam-id");
+    const submit = () => page.elements.get("steam-form").listeners.get("submit")({ preventDefault() {} });
+    assert.equal(dialog.open, true);
+    for (const value of ["76561197960265727", "76561197960265729/../", "123"]) {
+        input.value = value;
+        submit();
+        assert.equal(dialog.open, true);
+        assert.equal(page.elements.get("steam-error").hidden, false);
+        assert.equal(page.openedTabs.length, 0);
+    }
+    input.value = " 76561197960265728 ";
+    submit();
+    assert.equal(dialog.open, false);
+    assert.deepEqual(page.openedTabs, [["https://steamcommunity.com/profiles/76561197960265728", "_blank", "noopener,noreferrer"]]);
+    page.stop();
+});
+
+test("Show on Steam opens a selected console ID even when the click clears the selection", () => {
+    const page = browser();
+    const button = page.elements.get("show-on-steam");
+    page.selectConsoleText('"steamid": "76561197960265729"');
+    button.listeners.get("pointerdown")();
+    page.selectConsoleText("");
+    button.listeners.get("click")({ detail: 1 });
+    assert.ok(!page.elements.get("steam-dialog").open);
+    assert.deepEqual(page.openedTabs, [["https://steamcommunity.com/profiles/76561197960265729", "_blank", "noopener,noreferrer"]]);
     page.stop();
 });
 

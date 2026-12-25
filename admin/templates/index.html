@@ -321,8 +321,6 @@ function replaceChatText(chooseText) {
     const edit = chooseText(start, end, chat);
     const prefix = edit.start === chat.start && value.slice(edit.start - 3, edit.start) === "say" ? " " : "";
     commandInput.setRangeText(prefix + edit.text, edit.start, edit.end, "end");
-    showFormatPanel(false);
-    commandInput.focus();
     if (edit.caret !== undefined) {
         const caret = edit.start + prefix.length + edit.caret;
         commandInput.setSelectionRange(caret, caret);

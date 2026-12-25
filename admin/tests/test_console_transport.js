@@ -268,20 +268,22 @@ test("the picker is say-only and sends literal emoji codes and color tags", asyn
     emoji[4].listeners.get("click")();
     assert.equal(command.value, "fps;say :happy:");
     assert.equal(preview.children[0].children[0].textContent, "😄");
+    assert.equal(page.elements.get("format-panel").hidden, false);
+    emoji[21].listeners.get("click")();
+    assert.equal(command.value, "fps;say :happy::wave:");
 
-    toggle();
     page.elements.get("chat-color").value = "#b51a00";
     page.elements.get("apply-color").listeners.get("click")();
-    assert.equal(command.value, "fps;say <color=#b51a00>:happy:</color>");
+    assert.equal(command.value, "fps;say <color=#b51a00>:happy::wave:</color>");
     assert.equal(preview.children[0].children[0].style.color, "#b51a00");
-    toggle();
+    assert.equal(page.elements.get("format-panel").hidden, false);
     page.elements.get("chat-color").value = "#ffcc44";
     page.elements.get("apply-color").listeners.get("click")();
-    assert.equal(command.value, "fps;say <color=#ffcc44>:happy:</color>");
+    assert.equal(command.value, "fps;say <color=#ffcc44>:happy::wave:</color>");
     const socket = page.sockets[0];
     socket.open();
     await page.context.sendCommand();
-    assert.deepEqual(socket.commands, ["fps", "say <color=#ffcc44>:happy:</color>"]);
+    assert.deepEqual(socket.commands, ["fps", "say <color=#ffcc44>:happy::wave:</color>"]);
     assert.equal(preview.children.length, 0);
     page.stop();
 });

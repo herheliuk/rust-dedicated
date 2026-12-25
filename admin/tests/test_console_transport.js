@@ -217,18 +217,20 @@ test("startup settings default to fps and run saved commands only on the first c
     assert.equal(enabled.checked, false);
     assert.equal(startup.value, "fps");
     enabled.checked = true;
-    startup.value = "fps; status";
+    const message = "x".repeat(255);
+    startup.value = `fps; say ${message} more; status`;
     page.elements.get("settings-form").listeners.get("submit")({ preventDefault() {} });
     assert.deepEqual(page.commands(), []);
     page.stop();
 
     const reopened = browser({ storage });
     await settle();
-    assert.deepEqual(reopened.commands(), ["fps", "status"]);
+    const expected = ["fps", `say ${message}`, "say more", "status"];
+    assert.deepEqual(reopened.commands(), expected);
     reopened.sockets[0].open();
     reopened.sockets[0].close();
     await settle();
-    assert.deepEqual(reopened.commands(), ["fps", "status"]);
+    assert.deepEqual(reopened.commands(), expected);
     reopened.stop();
 });
 
@@ -257,8 +259,10 @@ test("the picker is say-only and sends literal emoji codes and color tags", asyn
 
     command.value = "status :happy:";
     command.listeners.get("input")();
+    assert.equal(preview.children.length, 0);
     toggle();
-    assert.equal(page.elements.get("format-fields").disabled, true);
+    assert.equal(command.value, "status :happy:; say ");
+    assert.equal(page.elements.get("format-fields").disabled, false);
     assert.equal(preview.children.length, 0);
 
     command.value = "fps;say";
@@ -285,6 +289,89 @@ test("the picker is say-only and sends literal emoji codes and color tags", asyn
     await page.context.sendCommand();
     assert.deepEqual(socket.commands, ["fps", "say <color=#ffcc44>:happy::wave:</color>"]);
     assert.equal(preview.children.length, 0);
+    page.stop();
+});
+
+test("opening the picker adds say to empty slots and reuses an existing chat command", async () => {
+    const page = browser();
+    await settle();
+    const command = page.elements.get("command");
+    const toggle = page.elements.get("format-toggle").listeners.get("click");
+    for (const [draft, expected] of [
+        ["", "say "],
+        ["fps;  ", "fps; say "],
+        ["fps; say", "fps; say "],
+        ["fps; say hello", "fps; say hello"],
+        ['server.description "unfinished', 'server.description "unfinished']
+    ]) {
+        command.value = draft;
+        command.setSelectionRange(draft.length, draft.length);
+        toggle();
+        assert.equal(command.value, expected);
+        toggle();
+    }
+    page.stop();
+});
+
+test("the picker defaults to gray and remembers the five most recent sent chat colors", async () => {
+    assert.match(html, /id="chat-color" value="#808080"/);
+    const storage = new Map();
+    const page = browser({ storage });
+    await settle();
+    const command = page.elements.get("command");
+    const colors = ["#aabbcc", "#123456", "#234567", "#345678", "#456789", "#567890"];
+    command.value = colors.map(color => `say <color=${color}>hello</color>`).join("; ");
+    command.value += "; status <color=#ffffff>not chat</color>; say <color=#AABBCC>hello again</color>";
+    await page.context.sendCommand();
+    const expected = [colors[0], ...colors.slice(2).reverse()];
+    assert.deepEqual(page.elements.get("recent-color-list").children.map(button => button.title), expected);
+    page.stop();
+
+    const reopened = browser({ storage });
+    await settle();
+    const swatches = reopened.elements.get("recent-color-list");
+    assert.deepEqual(swatches.children.map(button => button.title), expected);
+    const draft = reopened.elements.get("command");
+    draft.value = "say hello again";
+    draft.setSelectionRange(draft.value.length, draft.value.length);
+    reopened.elements.get("format-toggle").listeners.get("click")();
+    swatches.children.at(-1).listeners.get("click")();
+    assert.equal(draft.value, `say <color=${colors[2]}>hello again</color>`);
+    assert.deepEqual(swatches.children.map(button => button.title), expected);
+    reopened.sockets[0].open();
+    await reopened.context.sendCommand();
+    assert.deepEqual(swatches.children.map(button => button.title), [colors[2], ...expected.slice(0, -1)]);
+    reopened.stop();
+});
+
+test("long chat previews and sends split messages with intact color tags and emoji codes", async () => {
+    const page = browser();
+    await settle();
+    const command = page.elements.get("command");
+    const preview = page.elements.get("chat-preview-content");
+    const firstWord = "x".repeat(228);
+    command.value = `fps; say <color=#b51a00>${firstWord} :happy: goes here</color>; status`;
+    command.listeners.get("input")();
+    assert.equal(preview.children.length, 2);
+    assert.equal(preview.children[0].children[0].textContent, firstWord);
+    assert.equal(preview.children[1].children[0].textContent, "😄");
+    assert.equal(preview.children[1].children[0].style.color, "#b51a00");
+    await page.context.sendCommand();
+    assert.deepEqual(page.commands(), [
+        "fps", `say <color=#b51a00>${firstWord}</color>`, "say <color=#b51a00>:happy: goes here</color>", "status"
+    ]);
+    page.stop();
+});
+
+test("long quoted chat keeps its semicolon and multi-codepoint emoji intact", async () => {
+    const page = browser();
+    await settle();
+    const emoji = "👩🏽‍🔬";
+    const first = emoji.repeat(Math.floor(253 / emoji.length));
+    const command = page.elements.get("command");
+    command.value = `say "${first}${emoji}; tail"; fps`;
+    await page.context.sendCommand();
+    assert.deepEqual(page.commands(), [`say "${first}"`, `say "${emoji}; tail"`, "fps"]);
     page.stop();
 });
 

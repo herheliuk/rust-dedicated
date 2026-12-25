@@ -32,10 +32,14 @@ button:focus-visible,input:focus-visible{outline:2px solid #f7b178;outline-offse
 #emoji-list{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:.3rem}
 .emoji-option{display:grid;place-items:center;min-height:2.45rem;padding:0;border:1px solid #494038;border-radius:.4rem;background:#302a25;font-size:1.2rem;cursor:pointer}
 .emoji-option:hover:not(:disabled){background:#46372b;border-color:#f7b178}
-.emoji-option:disabled,.tool-button:disabled{cursor:not-allowed}
+.emoji-option:disabled,.tool-button:disabled,.color-swatch:disabled{cursor:not-allowed}
 .color-controls{display:flex;align-items:center;flex-wrap:wrap;gap:.5rem;margin-top:.7rem;padding-top:.7rem;border-top:1px solid #494038}
 .color-controls label{font-weight:600;margin-right:auto}
 #chat-color{box-sizing:border-box;width:2.65rem;height:2.25rem;padding:.16rem;background:#302a25;border:1px solid #514237;border-radius:.35rem;cursor:pointer}
+.recent-colors{display:flex;align-items:center;flex-wrap:wrap;gap:.4rem .65rem;margin-top:.65rem}
+#recent-color-list{display:flex;flex-wrap:wrap;gap:.35rem}
+.color-swatch{width:2.15rem;height:2.15rem;padding:0;border:1px solid #aa9380;border-radius:.35rem;cursor:pointer}
+.color-swatch:hover:not(:disabled){border-color:#f7b178}
 #chat-preview{display:flex;align-items:baseline;gap:.4rem .85rem;flex-wrap:wrap;padding:.5rem .75rem;border:1px solid #392f28;border-left:3px solid #d88e59;border-radius:.4rem;background:#201b17;color:#f3e8de}
 .preview-label{color:#e7ae85;font:600 .75rem system-ui,sans-serif}
 #chat-preview-content{flex:1;min-width:10rem;max-height:6rem;overflow:auto;font: .95rem/1.5 system-ui,sans-serif;overflow-wrap:anywhere;white-space:pre-wrap}
@@ -112,8 +116,12 @@ pre.json{white-space:pre;overflow-x:auto;background:#111;padding:.4rem;border:.0
                 <div id="emoji-list"></div>
                 <div class="color-controls">
                     <label for="chat-color">Text color</label>
-                    <input type="color" id="chat-color" value="#f7b178">
+                    <input type="color" id="chat-color" value="#808080">
                     <button id="apply-color" class="tool-button" type="button">Apply color</button>
+                </div>
+                <div id="recent-colors" class="recent-colors" hidden>
+                    <span id="recent-colors-label">Recent colors</span>
+                    <div id="recent-color-list" role="group" aria-labelledby="recent-colors-label"></div>
                 </div>
                 <p>Select text to color it, or apply color to the whole message.</p>
             </fieldset>
@@ -153,7 +161,10 @@ const formatPanel = document.getElementById("format-panel");
 const formatFields = document.getElementById("format-fields");
 const formatHint = document.getElementById("format-hint");
 const chatColorInput = document.getElementById("chat-color");
+const recentColors = document.getElementById("recent-colors");
+const recentColorList = document.getElementById("recent-color-list");
 const chatPreview = document.getElementById("chat-preview");
+const previewTitle = document.getElementById("preview-title");
 const previewContent = document.getElementById("chat-preview-content");
 const settingsDialog = document.getElementById("settings-dialog");
 const startupEnabled = document.getElementById("startup-enabled");
@@ -169,9 +180,14 @@ const emojis = new Map([
     [":trumpet:", "🎺"], [":wave:", "👋"], [":yellowpin:", "📍"], [":scientist:", "🧑‍🔬"]
 ]);
 const namedChatColors = new Set(["black", "blue", "green", "orange", "purple", "red", "white", "yellow"]);
-const chatMarkup = /<color=(?:"([^"]+)"|([^\s>]+))>|<\/color>|:[a-z]+:/gi;
+const chatMarkup = /<color=(?:"([^"]+)"|([^\s>]+))>|<\/color>|:[a-z]+:|\\["\\]/gi;
+// Admin say has no explicit cap in Rust Staging. Use a 255-character broadcast size for the console.
+const chatMessageLimit = 255;
+const graphemes = new Intl.Segmenter();
 const encoder = new TextEncoder();
 const settingsKey = "rconStartupSettings";
+const recentColorsKey = "rconRecentChatColors";
+const recentColorLimit = 5;
 
 document.getElementById("clear").addEventListener("click", clearConsole);
 document.getElementById("logout").addEventListener("click", logout);
@@ -194,6 +210,7 @@ let pendingPollCommands = 0;
 let commandQueue = null;
 let firstConnection = true;
 let startupSettings = { enabled: false, commands: startupInput.defaultValue };
+let recentChatColors = [];
 
 try {
     const saved = JSON.parse(localStorage.getItem("rconCommandHistory") || "[]");
@@ -225,12 +242,21 @@ function commandRanges(source) {
             start = index + 1;
         }
     }
-    ranges.push({ start, end: source.length });
+    ranges.push({ start, end: source.length, unclosedQuote: quoted });
     return ranges;
 }
 
 function splitCommands(source) {
-    return commandRanges(source).map(({ start, end }) => source.slice(start, end).trim()).filter(Boolean);
+    return commandRanges(source).flatMap(range => {
+        const command = source.slice(range.start, range.end).trim();
+        if (!command) return [];
+        const chat = chatRange(source, range);
+        if (!chat) return [command];
+        const message = chatMessage(source, chat);
+        const parts = splitChatMessage(message, chat.quoted);
+        if (parts.length === 1 && parts[0] === message) return [command];
+        return parts.map(part => chat.quoted ? `say "${part}"` : `say ${part}`);
+    });
 }
 
 function commandTooLong(command) {
@@ -243,8 +269,128 @@ function chatRange(source, range) {
     if (!prefix) return null;
     const start = range.start + prefix[0].length;
     const quoted = /^"(?:\\["\\]|<color="[^"]*">|[^"\\]|\\(?!["\\]))*"\s*$/i.test(command.slice(prefix[0].length));
-    if (quoted) return { start: start + 1, end: range.start + command.trimEnd().length - 1 };
-    return { start, end: range.end };
+    if (quoted) return { start: start + 1, end: range.start + command.trimEnd().length - 1, quoted };
+    return { start, end: range.end, quoted };
+}
+
+function chatMessage(source, chat) {
+    const message = source.slice(chat.start, chat.end);
+    return chat.quoted ? message : message.trimEnd();
+}
+
+function validChatColor(value) {
+    if (typeof value !== "string") return null;
+    const color = value.toLowerCase();
+    return /^#(?:[\da-f]{6}|[\da-f]{8})$/.test(color) || namedChatColors.has(color) ? color : null;
+}
+
+function markupColor(match) {
+    return validChatColor(match[1] ?? match[2]);
+}
+
+function updateRecentColors(colors) {
+    const next = [...new Set(colors.map(validChatColor).filter(Boolean))].slice(0, recentColorLimit);
+    if (next.length === recentChatColors.length && next.every((color, index) => color === recentChatColors[index])) return false;
+    recentChatColors = next;
+    const swatches = recentChatColors.map(color => {
+        const button = document.createElement("button");
+        button.type = "button";
+        button.className = "color-swatch";
+        button.style.backgroundColor = color;
+        button.title = color;
+        button.setAttribute("aria-label", `Apply ${color}`);
+        button.addEventListener("click", () => {
+            if (/^#[\da-f]{6}$/.test(color)) chatColorInput.value = color;
+            applyChatColor(color);
+        });
+        return button;
+    });
+    recentColorList.replaceChildren(...swatches);
+    recentColors.hidden = !swatches.length;
+    return true;
+}
+
+function loadRecentColors(value) {
+    const saved = JSON.parse(value);
+    updateRecentColors(Array.isArray(saved) ? saved : []);
+}
+
+function rememberSentChatColors(command) {
+    const chat = chatRange(command, { start: 0, end: command.length });
+    if (!chat) return;
+    const used = Array.from(chatMessage(command, chat).matchAll(chatMarkup), markupColor).filter(Boolean);
+    if (!used.length || !updateRecentColors([...used.reverse(), ...recentChatColors])) return;
+    try {
+        localStorage.setItem(recentColorsKey, JSON.stringify(recentChatColors));
+    } catch (err) {
+        console.warn("Failed to save recent chat colors:", err);
+    }
+}
+
+function splitChatMessage(message, quoted) {
+    if (!message.trim()) return [];
+    const limit = chatMessageLimit - (quoted ? 2 : 0);
+    if (message.length <= limit) return [message];
+
+    const parts = [];
+    const colors = [];
+    const closeTag = "</color>";
+    let currentColor = "";
+    let line = "";
+    let spaces = "";
+
+    function finishLine() {
+        if (line) parts.push(line + (currentColor ? closeTag : ""));
+        line = spaces = currentColor = "";
+    }
+
+    function appendWord(word) {
+        if (!word.trim()) {
+            if (line) spaces += word;
+            return;
+        }
+        const color = colors.at(-1) ?? "";
+        const openTag = color ? `<color=${color}>` : "";
+        const closing = color ? closeTag : "";
+        let change = color === currentColor ? "" : (currentColor ? closeTag : "") + openTag;
+        if (line.length + spaces.length + change.length + word.length + closing.length > limit) {
+            finishLine();
+            change = openTag;
+        }
+        line += spaces + change + word;
+        currentColor = color;
+        spaces = "";
+    }
+
+    function appendText(text) {
+        const color = colors.at(-1);
+        const capacity = limit - (color ? `<color=${color}>`.length + closeTag.length : 0);
+        for (const [word] of text.matchAll(/\S+|\s+/gu)) {
+            if (word.length <= capacity || !word.trim()) {
+                appendWord(word);
+                continue;
+            }
+            for (const { segment } of graphemes.segment(word)) {
+                if (segment.length <= capacity) appendWord(segment);
+                else for (const character of segment) appendWord(character);
+            }
+        }
+    }
+
+    let from = 0;
+    for (const match of message.matchAll(chatMarkup)) {
+        const [token] = match;
+        appendText(message.slice(from, match.index));
+        const color = markupColor(match);
+        if (color) colors.push(color);
+        else if (token.toLowerCase() === closeTag && colors.length) colors.pop();
+        else if (emojis.has(token) || token.startsWith("\\")) appendWord(token);
+        else appendText(token);
+        from = match.index + token.length;
+    }
+    appendText(message.slice(from));
+    finishLine();
+    return parts;
 }
 
 function selectedChat(ranges = commandRanges(commandInput.value)) {
@@ -255,9 +401,15 @@ function selectedChat(ranges = commandRanges(commandInput.value)) {
 
 function updateFormatTools(ranges) {
     if (formatPanel.hidden) return;
+    ranges ??= commandRanges(commandInput.value);
     const available = !commandInput.disabled && Boolean(selectedChat(ranges));
     formatFields.disabled = !available;
     formatHint.hidden = available;
+    if (!available) {
+        formatHint.textContent = ranges.at(-1).unclosedQuote
+            ? "Close the quote in your command to start a chat message."
+            : "Place the cursor in a say command to format it.";
+    }
 }
 
 function showFormatPanel(open) {
@@ -283,10 +435,10 @@ function renderChat(message) {
     }
     let from = 0;
     for (const match of message.matchAll(chatMarkup)) {
-        const [token, quotedColor, bareColor] = match;
+        const [token] = match;
         append(message.slice(from, match.index));
-        const color = (quotedColor ?? bareColor)?.toLowerCase();
-        if (color && (/^#(?:[\da-f]{6}|[\da-f]{8})$/.test(color) || namedChatColors.has(color))) {
+        const color = markupColor(match);
+        if (color) {
             colors.push(color);
         } else if (token.toLowerCase() === "</color>" && colors.length) {
             colors.pop();
@@ -304,11 +456,12 @@ function updateComposer() {
     const ranges = commandRanges(source);
     const previews = ranges.flatMap(range => {
         const chat = chatRange(source, range);
-        const message = chat && source.slice(chat.start, chat.end).trim();
-        return message ? [renderChat(message)] : [];
+        if (!chat) return [];
+        return splitChatMessage(chatMessage(source, chat), chat.quoted).map(renderChat);
     });
     previewContent.replaceChildren(...previews);
     chatPreview.hidden = !previews.length;
+    previewTitle.textContent = previews.length > 1 ? `Chat preview · ${previews.length} messages` : "Chat preview";
     updateFormatTools(ranges);
 }
 
@@ -341,11 +494,38 @@ for (const [code, emoji] of emojis) {
     emojiList.appendChild(button);
 }
 
-formatToggle.addEventListener("click", () => {
-    showFormatPanel(formatPanel.hidden);
-    if (!formatPanel.hidden && !formatFields.disabled) emojiList.children[0].focus({ preventScroll: true });
+function startChatDraft() {
+    const { value, selectionStart, selectionEnd } = commandInput;
+    const ranges = commandRanges(value);
+    const chat = selectedChat(ranges);
+    if (chat) {
+        if (value.slice(chat.start - 3, chat.start) !== "say") {
+            const withinMessage = position => Math.min(Math.max(position, chat.start), chat.end);
+            commandInput.setSelectionRange(withinMessage(selectionStart), withinMessage(selectionEnd));
+            return;
+        }
+        commandInput.setRangeText(" ", chat.start, chat.start, "end");
+    } else {
+        const last = ranges.at(-1);
+        if (last.unclosedQuote) return;
+        const hasCommand = Boolean(value.slice(last.start).trim());
+        const start = hasCommand ? value.trimEnd().length : last.start;
+        const separator = hasCommand ? "; " : last.start ? " " : "";
+        commandInput.setRangeText(separator + "say ", start, value.length, "end");
+    }
+    pendingInput = commandInput.value;
+    updateComposer();
+}
+
+formatToggle.addEventListener("click", event => {
+    const open = formatPanel.hidden;
+    if (open && !commandInput.disabled) startChatDraft();
+    showFormatPanel(open);
+    if (!open || formatFields.disabled) return;
+    if (event?.detail === 0) emojiList.children[0].focus({ preventScroll: true });
+    else commandInput.focus({ preventScroll: true });
 });
-document.getElementById("apply-color").addEventListener("click", () => {
+function applyChatColor(color) {
     replaceChatText((start, end, chat) => {
         const { value } = commandInput;
         const messageEnd = chat.start + value.slice(chat.start, chat.end).trimEnd().length;
@@ -355,11 +535,25 @@ document.getElementById("apply-color").addEventListener("click", () => {
         }
         let text = value.slice(start, end);
         if (start === chat.start && end >= messageEnd) {
-            text = text.replace(chatMarkup, token => token.startsWith(":") ? token : "");
+            text = text.replace(chatMarkup, token => token.startsWith("<") ? "" : token);
         }
-        const openTag = `<color=${chatColorInput.value}>`;
+        const openTag = `<color=${color}>`;
         return { start, end, text: openTag + text + "</color>", caret: text ? undefined : openTag.length };
     });
+}
+document.getElementById("apply-color").addEventListener("click", () => applyChatColor(chatColorInput.value));
+try {
+    loadRecentColors(localStorage.getItem(recentColorsKey));
+} catch (err) {
+    console.warn("Failed to load recent chat colors:", err);
+}
+window.addEventListener("storage", event => {
+    if (event.key !== recentColorsKey && event.key !== null) return;
+    try {
+        loadRecentColors(event.newValue);
+    } catch (err) {
+        console.warn("Failed to sync recent chat colors:", err);
+    }
 });
 document.addEventListener("click", event => {
     if (!formatPanel.hidden && !formatPanel.contains(event.target) && !formatToggle.contains(event.target)
@@ -635,6 +829,7 @@ async function sendCommands(commands, attempt) {
             if (attempt !== connectionAttempt) return false;
             sent++;
             logMessage("> " + command, "sent");
+            rememberSentChatColors(command);
         }
         return true;
     } catch (error) {

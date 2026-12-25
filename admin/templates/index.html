@@ -359,7 +359,7 @@ document.getElementById("apply-color").addEventListener("click", () => {
         if (start === chat.start && end >= messageEnd) {
             text = text.replace(chatMarkup, token => token.startsWith(":") ? token : "");
         }
-        const openTag = `<color="${chatColorInput.value}">`;
+        const openTag = `<color=${chatColorInput.value}>`;
         return { start, end, text: openTag + text + "</color>", caret: text ? undefined : openTag.length };
     });
 });

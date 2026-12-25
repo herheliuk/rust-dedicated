@@ -13,9 +13,41 @@ body{display:flex;flex-direction:column;overflow:hidden}
 #scroll-bottom.visible{opacity:1;pointer-events:all}
 #scroll-bottom:hover{background:#444}
 .console-line{background:#111;color:#ddd;padding:.6rem .8rem;border:.08rem solid #333;border-radius:.4rem;margin:.4rem 0;font-size:1rem;line-height:1.4;word-break:normal;overflow-x:auto;white-space:pre}
-#input-area{display:flex;flex-wrap:wrap;padding:.6rem;background:#111;gap:.6rem;overflow-x:auto;box-sizing:border-box}
-#command{flex:1 1 100%;padding:.8rem;background:#222;color:#fff;border:.08rem solid #333;border-radius:.3rem;outline:none;font-size:1rem;min-width:0}
+#input-area{display:grid;gap:.5rem;padding:.65rem;background:#141414}
+#composer{position:relative;display:flex;gap:.5rem;min-width:0}
+#command,#startup-commands{box-sizing:border-box;padding:.7rem .8rem;background:#222;color:#fff;border:1px solid #3b3b3b;border-radius:.45rem;font:inherit;min-width:0}
+#command{flex:1}
 #command:disabled{opacity:.5;cursor:not-allowed}
+button:focus-visible,input:focus-visible{outline:2px solid #f7b178;outline-offset:2px}
+[hidden]{display:none!important}
+.tool-button,.dialog-button{padding:.55rem .75rem;border:1px solid #46413b;border-radius:.45rem;background:#2b2723;color:#f3e8de;font:600 .85rem system-ui,sans-serif;cursor:pointer}
+.tool-button:hover,.dialog-button:hover{background:#3b3028}
+#format-toggle[aria-expanded="true"],.dialog-button.primary{background:#f7b178;border-color:#f7b178;color:#26170d}
+#format-panel,#settings-dialog{box-sizing:border-box;border:1px solid #514237;border-radius:.75rem;background:#211e1b;color:#f3e8de;box-shadow:0 .65rem 2rem #0009;font: .9rem/1.45 system-ui,sans-serif}
+#format-panel{position:absolute;z-index:1100;right:0;bottom:calc(100% + .55rem);width:min(23rem,100%);max-height:55vh;max-height:55dvh;overflow:auto;padding:.85rem}
+#format-panel h2,#settings-dialog h2{margin:0;font-size:1.1rem;line-height:1.25}
+#format-panel p,#settings-dialog p{margin:.35rem 0;color:#c7b9ad}
+#format-fields{border:0;min-width:0;margin:.65rem 0 0;padding:0}
+#format-fields:disabled{opacity:.45}
+#emoji-list{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:.3rem}
+.emoji-option{display:grid;place-items:center;min-height:2.45rem;padding:0;border:1px solid #494038;border-radius:.4rem;background:#302a25;font-size:1.2rem;cursor:pointer}
+.emoji-option:hover:not(:disabled){background:#46372b;border-color:#f7b178}
+.emoji-option:disabled,.tool-button:disabled{cursor:not-allowed}
+.color-controls{display:flex;align-items:center;flex-wrap:wrap;gap:.5rem;margin-top:.7rem;padding-top:.7rem;border-top:1px solid #494038}
+.color-controls label{font-weight:600;margin-right:auto}
+#chat-color{box-sizing:border-box;width:2.65rem;height:2.25rem;padding:.16rem;background:#302a25;border:1px solid #514237;border-radius:.35rem;cursor:pointer}
+#chat-preview{display:flex;align-items:baseline;gap:.4rem .85rem;flex-wrap:wrap;padding:.5rem .75rem;border:1px solid #392f28;border-left:3px solid #d88e59;border-radius:.4rem;background:#201b17;color:#f3e8de}
+.preview-label{color:#e7ae85;font:600 .75rem system-ui,sans-serif}
+#chat-preview-content{flex:1;min-width:10rem;max-height:6rem;overflow:auto;font: .95rem/1.5 system-ui,sans-serif;overflow-wrap:anywhere;white-space:pre-wrap}
+.preview-emoji{padding-inline:.1em}
+#settings-dialog{width:min(28rem,calc(100% - 2rem));padding:1.25rem}
+#settings-dialog::backdrop{background:#000a}
+#settings-form{display:grid;gap:.8rem}
+.settings-toggle{display:flex;align-items:center;gap:.55rem}
+#startup-enabled{margin:0;width:1.1rem;height:1.1rem;accent-color:#f7b178}
+.settings-field{display:grid;gap:.3rem}
+.dialog-actions{display:flex;justify-content:flex-end;gap:.5rem}
+#settings-dialog #settings-error{margin:0;color:#ff9d96}
 #button-container { position: absolute; top: .8rem; right: .8rem; display: flex; gap: .5rem; z-index: 1200; }
 #button-container button { padding: .5rem .9rem; border: none; border-radius: .3rem; cursor: pointer; font-size: .9rem; transition: background .2s, transform .2s; user-select: none; touch-action: manipulation; }
 #l-button-container { position: absolute; top: .8rem; left: .8rem; display: flex; gap: .5rem; z-index: 1200; }
@@ -24,6 +56,8 @@ body{display:flex;flex-direction:column;overflow:hidden}
 #logout:hover { background: #922; }
 #clear { background: #555; color: #fff; }
 #clear:hover { background: #666; }
+#settings { background: #342920; color: #ffe0c9; }
+#settings:hover { background: #513b2b; }
 #back-to-original_page { background: #222; color: #fff; }
 #back-to-original_page:hover { background: #333; }
 pre.json{white-space:pre;overflow-x:auto;background:#111;padding:.4rem;border:.08rem solid #333;border-radius:.3rem;margin:.3rem 0}
@@ -44,8 +78,8 @@ pre.json{white-space:pre;overflow-x:auto;background:#111;padding:.4rem;border:.0
 }
 @media (max-width: 480px) {
     html, body { font-size: 1rem; }
-    #command { font-size: 1rem; padding: .6rem; margin: .5rem 1rem 1.75rem 1rem; }
-    #command:focus { margin: 0; }
+    #command { padding: .65rem .55rem; }
+    #format-toggle { padding-inline: .5rem; }
     .console-line { font-size: 1rem; padding: .5rem .6rem; }
     #logout { font-size: .85rem; padding: .4rem .6rem; }
     #clear { font-size: .85rem; padding: .4rem .6rem; right: 5.1rem; }
@@ -60,6 +94,7 @@ pre.json{white-space:pre;overflow-x:auto;background:#111;padding:.4rem;border:.0
     <button id="back-to-original_page" data-url="{{ original_page }}">Back</button>
 </div>
 <div id="button-container">
+    <button id="settings" type="button" aria-haspopup="dialog">Settings</button>
     <button id="clear">Clear</button>
     <button id="logout">Logout</button>
 </div>
@@ -67,8 +102,44 @@ pre.json{white-space:pre;overflow-x:auto;background:#111;padding:.4rem;border:.0
 <div id="console"><div id="console-content"></div></div>
 <div id="scroll-bottom">↓</div>
 <div id="input-area">
-    <input type="text" id="command" placeholder="Type a Rust RCON command...">
+    <div id="composer">
+        <input type="text" id="command" aria-label="RCON command" placeholder="Type a Rust RCON command..." autocomplete="off" spellcheck="false">
+        <button id="format-toggle" class="tool-button" type="button" aria-controls="format-panel" aria-expanded="false"><span aria-hidden="true">😀</span> Emoji &amp; color</button>
+        <section id="format-panel" aria-labelledby="format-title" hidden>
+            <h2 id="format-title">Chat formatting</h2>
+            <p id="format-hint">Place the cursor in a <code>say</code> command to format it.</p>
+            <fieldset id="format-fields" aria-label="Emoji and text color" disabled>
+                <div id="emoji-list"></div>
+                <div class="color-controls">
+                    <label for="chat-color">Text color</label>
+                    <input type="color" id="chat-color" value="#f7b178">
+                    <button id="apply-color" class="tool-button" type="button">Apply color</button>
+                </div>
+                <p>Select text to color it, or apply color to the whole message.</p>
+            </fieldset>
+        </section>
+    </div>
+    <aside id="chat-preview" aria-labelledby="preview-title" hidden>
+        <span id="preview-title" class="preview-label">Chat preview</span>
+        <div id="chat-preview-content"></div>
+    </aside>
 </div>
+<dialog id="settings-dialog" aria-labelledby="settings-title">
+    <form id="settings-form">
+        <h2 id="settings-title">RCON settings</h2>
+        <label class="settings-toggle"><input type="checkbox" id="startup-enabled" autofocus> Send commands on first connection</label>
+        <label class="settings-field" for="startup-commands">
+            Startup commands
+            <input type="text" id="startup-commands" value="fps" autocomplete="off" spellcheck="false" aria-describedby="startup-hint">
+        </label>
+        <p id="startup-hint">Runs once when you open the console. Separate commands with <code>;</code> to send them in order.</p>
+        <p id="settings-error" role="alert" hidden></p>
+        <div class="dialog-actions">
+            <button id="cancel-settings" class="dialog-button" type="button">Cancel</button>
+            <button class="dialog-button primary" type="submit">Save settings</button>
+        </div>
+    </form>
+</dialog>
 
 <script nonce="{{ script_nonce }}">
 const consoleContainer = document.getElementById("console");
@@ -77,6 +148,30 @@ const commandInput = document.getElementById("command");
 const scrollBtn = document.getElementById("scroll-bottom");
 const inputArea = document.getElementById("input-area");
 const backBtn = document.getElementById("back-to-original_page");
+const formatToggle = document.getElementById("format-toggle");
+const formatPanel = document.getElementById("format-panel");
+const formatFields = document.getElementById("format-fields");
+const formatHint = document.getElementById("format-hint");
+const chatColorInput = document.getElementById("chat-color");
+const chatPreview = document.getElementById("chat-preview");
+const previewContent = document.getElementById("chat-preview-content");
+const settingsDialog = document.getElementById("settings-dialog");
+const startupEnabled = document.getElementById("startup-enabled");
+const startupInput = document.getElementById("startup-commands");
+const settingsError = document.getElementById("settings-error");
+
+const emojis = new Map([
+    [":angry:", "😠"], [":coffeecan:", "🥫"], [":eyebrow:", "🤨"], [":funny:", "😜"],
+    [":happy:", "😄"], [":laugh:", "😆"], [":love:", "😍"], [":mask:", "😷"],
+    [":nervous:", "😬"], [":neutral:", "😐"], [":heartrock:", "🪨"], [":smilecry:", "🥲"],
+    [":cool:", "😎"], [":light:", "💡"], [":worried:", "😟"], [":heart:", "❤️"],
+    [":skull:", "💀"], [":eyes:", "👀"], [":dance:", "💃"], [":exclamation:", "❗"],
+    [":trumpet:", "🎺"], [":wave:", "👋"], [":yellowpin:", "📍"], [":scientist:", "🧑‍🔬"]
+]);
+const namedChatColors = new Set(["black", "blue", "green", "orange", "purple", "red", "white", "yellow"]);
+const chatMarkup = /<color=(?:"([^"]+)"|([^\s>]+))>|<\/color>|:[a-z]+:/gi;
+const encoder = new TextEncoder();
+const settingsKey = "rconStartupSettings";
 
 document.getElementById("clear").addEventListener("click", clearConsole);
 document.getElementById("logout").addEventListener("click", logout);
@@ -96,6 +191,9 @@ let transport = null;
 let pollSession = null;
 let pollController = null;
 let pendingPollCommands = 0;
+let commandQueue = null;
+let firstConnection = true;
+let startupSettings = { enabled: false, commands: startupInput.defaultValue };
 
 try {
     const saved = JSON.parse(localStorage.getItem("rconCommandHistory") || "[]");
@@ -106,6 +204,201 @@ try {
 } catch (err) {
     console.warn("Failed to load command history:", err);
 }
+
+try {
+    const saved = JSON.parse(localStorage.getItem(settingsKey));
+    if (saved && typeof saved.commands === "string") {
+        startupSettings = { enabled: saved.enabled === true, commands: saved.commands };
+    }
+} catch (err) {
+    console.warn("Failed to load RCON settings:", err);
+}
+
+function commandRanges(source) {
+    const ranges = [];
+    let start = 0;
+    let quoted = false;
+    for (const { 0: token, index } of source.matchAll(/\\["\\]|<color="[^"]*">|[";]/gi)) {
+        if (token === '"') quoted = !quoted;
+        if (token === ";" && !quoted) {
+            ranges.push({ start, end: index });
+            start = index + 1;
+        }
+    }
+    ranges.push({ start, end: source.length });
+    return ranges;
+}
+
+function splitCommands(source) {
+    return commandRanges(source).map(({ start, end }) => source.slice(start, end).trim()).filter(Boolean);
+}
+
+function commandTooLong(command) {
+    return encoder.encode(JSON.stringify({ Message: command })).length > 16384;
+}
+
+function chatRange(source, range) {
+    const command = source.slice(range.start, range.end);
+    const prefix = /^\s*say(?=\s|$)\s*/.exec(command);
+    if (!prefix) return null;
+    const start = range.start + prefix[0].length;
+    const quoted = /^"(?:\\["\\]|<color="[^"]*">|[^"\\]|\\(?!["\\]))*"\s*$/i.test(command.slice(prefix[0].length));
+    if (quoted) return { start: start + 1, end: range.start + command.trimEnd().length - 1 };
+    return { start, end: range.end };
+}
+
+function selectedChat(ranges = commandRanges(commandInput.value)) {
+    const { value, selectionStart, selectionEnd } = commandInput;
+    const range = ranges.find(({ start, end }) => start <= selectionStart && selectionEnd <= end);
+    return range ? chatRange(value, range) : null;
+}
+
+function updateFormatTools(ranges) {
+    if (formatPanel.hidden) return;
+    const available = !commandInput.disabled && Boolean(selectedChat(ranges));
+    formatFields.disabled = !available;
+    formatHint.hidden = available;
+}
+
+function showFormatPanel(open) {
+    formatPanel.hidden = !open;
+    formatToggle.setAttribute("aria-expanded", String(open));
+    updateFormatTools();
+}
+
+function renderChat(message) {
+    const line = document.createElement("div");
+    const colors = [];
+    function append(text, emoji) {
+        if (!text) return;
+        const span = document.createElement("span");
+        span.textContent = emoji || text;
+        if (emoji) {
+            span.className = "preview-emoji";
+            span.title = text;
+        }
+        const color = colors.at(-1);
+        if (color) span.style.color = color;
+        line.appendChild(span);
+    }
+    let from = 0;
+    for (const match of message.matchAll(chatMarkup)) {
+        const [token, quotedColor, bareColor] = match;
+        append(message.slice(from, match.index));
+        const color = (quotedColor ?? bareColor)?.toLowerCase();
+        if (color && (/^#(?:[\da-f]{6}|[\da-f]{8})$/.test(color) || namedChatColors.has(color))) {
+            colors.push(color);
+        } else if (token.toLowerCase() === "</color>" && colors.length) {
+            colors.pop();
+        } else {
+            append(token, emojis.get(token));
+        }
+        from = match.index + token.length;
+    }
+    append(message.slice(from));
+    return line;
+}
+
+function updateComposer() {
+    const source = commandInput.value;
+    const ranges = commandRanges(source);
+    const previews = ranges.flatMap(range => {
+        const chat = chatRange(source, range);
+        const message = chat && source.slice(chat.start, chat.end).trim();
+        return message ? [renderChat(message)] : [];
+    });
+    previewContent.replaceChildren(...previews);
+    chatPreview.hidden = !previews.length;
+    updateFormatTools(ranges);
+}
+
+function replaceChatText(chooseText) {
+    const chat = selectedChat();
+    if (!chat || commandInput.disabled) return;
+    const { value, selectionStart, selectionEnd } = commandInput;
+    const start = Math.min(Math.max(selectionStart, chat.start), chat.end);
+    const end = Math.min(Math.max(selectionEnd, start), chat.end);
+    const edit = chooseText(start, end, chat);
+    const prefix = edit.start === chat.start && value.slice(edit.start - 3, edit.start) === "say" ? " " : "";
+    commandInput.setRangeText(prefix + edit.text, edit.start, edit.end, "end");
+    showFormatPanel(false);
+    commandInput.focus();
+    if (edit.caret !== undefined) {
+        const caret = edit.start + prefix.length + edit.caret;
+        commandInput.setSelectionRange(caret, caret);
+    }
+    pendingInput = commandInput.value;
+    updateComposer();
+}
+
+const emojiList = document.getElementById("emoji-list");
+for (const [code, emoji] of emojis) {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "emoji-option";
+    button.textContent = emoji;
+    button.title = code;
+    button.setAttribute("aria-label", code);
+    button.addEventListener("click", () => replaceChatText((start, end) => ({ start, end, text: code })));
+    emojiList.appendChild(button);
+}
+
+formatToggle.addEventListener("click", () => {
+    showFormatPanel(formatPanel.hidden);
+    if (!formatPanel.hidden && !formatFields.disabled) emojiList.children[0].focus({ preventScroll: true });
+});
+document.getElementById("apply-color").addEventListener("click", () => {
+    replaceChatText((start, end, chat) => {
+        const { value } = commandInput;
+        const messageEnd = chat.start + value.slice(chat.start, chat.end).trimEnd().length;
+        if (start === end) {
+            start = chat.start;
+            end = messageEnd;
+        }
+        let text = value.slice(start, end);
+        if (start === chat.start && end >= messageEnd) {
+            text = text.replace(chatMarkup, token => token.startsWith(":") ? token : "");
+        }
+        const openTag = `<color="${chatColorInput.value}">`;
+        return { start, end, text: openTag + text + "</color>", caret: text ? undefined : openTag.length };
+    });
+});
+document.addEventListener("click", event => {
+    if (!formatPanel.hidden && !formatPanel.contains(event.target) && !formatToggle.contains(event.target)
+            && event.target !== commandInput) showFormatPanel(false);
+});
+for (const event of ["select", "click", "keyup"]) {
+    commandInput.addEventListener(event, () => updateFormatTools());
+}
+
+document.getElementById("settings").addEventListener("click", () => {
+    showFormatPanel(false);
+    startupEnabled.checked = startupSettings.enabled;
+    startupInput.value = startupSettings.commands;
+    settingsError.hidden = true;
+    settingsDialog.showModal();
+});
+document.getElementById("cancel-settings").addEventListener("click", () => settingsDialog.close());
+document.getElementById("settings-form").addEventListener("submit", event => {
+    event.preventDefault();
+    const settings = { enabled: startupEnabled.checked, commands: startupInput.value.trim() };
+    const commands = splitCommands(settings.commands);
+    let error;
+    if (settings.enabled && !commands.length) error = "Enter at least one startup command.";
+    else if (commands.some(commandTooLong)) error = "A startup command is too long.";
+    else {
+        try {
+            localStorage.setItem(settingsKey, JSON.stringify(settings));
+            startupSettings = settings;
+            settingsDialog.close();
+            return;
+        } catch {
+            error = "Could not save settings in this browser.";
+        }
+    }
+    settingsError.textContent = error;
+    settingsError.hidden = false;
+});
 
 function syntaxHighlight(json) {
     json = json.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
@@ -204,10 +497,12 @@ function stopTransport() {
     connectionAttempt++;
     transport = null;
     commandInput.disabled = true;
+    updateFormatTools();
     clearTimeout(reconnectTimer);
     closeWebSocket();
     stopPolling();
     pendingPollCommands = 0;
+    commandQueue = null;
 }
 
 async function pollRequest(path, controller, session = null, message = null) {
@@ -255,6 +550,15 @@ async function connectPolling(attempt, probeDelay) {
         logMessage("[Connected to RCON]", "sent");
         commandInput.disabled = false;
         commandInput.placeholder = "Type a Rust RCON command...";
+        updateFormatTools();
+        if (firstConnection) {
+            firstConnection = false;
+            if (startupSettings.enabled) {
+                const commands = splitCommands(startupSettings.commands);
+                if (commands.some(commandTooLong)) logMessage("[A startup command is too long]", "error");
+                else if (commands.length) queueCommands(commands);
+            }
+        }
         if (probeDelay) webSocketTimer = setTimeout(probeWebSocket, probeDelay);
         else probeWebSocket();
         while (attempt === connectionAttempt && transport === "polling") {
@@ -304,32 +608,46 @@ function connect(probeDelay = 0) {
     connectPolling(connectionAttempt, probeDelay);
 }
 
-connect();
-
-async function sendCommand() {
-    const cmd = commandInput.value.trim();
-    if (!cmd || !transport) return;
-    if (new TextEncoder().encode(JSON.stringify({ Message: cmd })).length > 16384) {
-        logMessage("[Command is too long]", "error");
-        return;
-    }
+function queueCommands(commands) {
     const attempt = connectionAttempt;
+    const send = () => sendCommands(commands, attempt);
+    const batch = commandQueue ? commandQueue.then(send) : send();
+    commandQueue = batch;
+    return batch.finally(() => {
+        if (commandQueue === batch) commandQueue = null;
+    });
+}
+
+async function sendCommands(commands, attempt) {
+    if (attempt !== connectionAttempt) {
+        logMessage("[Connection changed before queued commands could be sent]", "error");
+        return false;
+    }
     const usingPolling = transport === "polling";
     if (usingPolling) pendingPollCommands++;
-    commandInput.value = "";
+    let sent = 0;
     try {
-        if (usingPolling) {
-            await pollRequest("command", pollController, pollSession, cmd);
-        } else {
-            ws.send(JSON.stringify({ Message: cmd }));
+        for (const command of commands) {
+            if (usingPolling) {
+                await pollRequest("command", pollController, pollSession, command);
+            } else {
+                if (ws?.readyState !== WebSocket.OPEN) throw new Error("WebSocket closed");
+                ws.send(JSON.stringify({ Message: command }));
+            }
+            if (attempt !== connectionAttempt) return false;
+            sent++;
+            logMessage("> " + command, "sent");
         }
-        logMessage("> " + cmd, "sent");
-        if (history[history.length - 1] !== cmd) history.push(cmd);
-        historyIndex = history.length;
-        localStorage.setItem("rconCommandHistory", JSON.stringify(history.slice(-200)));
+        return true;
     } catch (error) {
-        logMessage("[Could not confirm command delivery; check before sending again]", "error");
-        connectionFailed(attempt, error);
+        const progress = commands.length > 1 ? ` after ${sent} of ${commands.length} commands` : "";
+        if (error.status === 429) {
+            logMessage(`[RCON command rate limit reached${progress}]`, "error");
+        } else {
+            logMessage(`[Could not confirm command delivery${progress}. Check before sending again.]`, "error");
+            connectionFailed(attempt, error);
+        }
+        return false;
     } finally {
         if (usingPolling && attempt === connectionAttempt) {
             pendingPollCommands--;
@@ -338,81 +656,91 @@ async function sendCommand() {
     }
 }
 
+async function sendCommand() {
+    const draft = commandInput.value.trim();
+    const commands = splitCommands(draft);
+    if (!commands.length || !transport) return;
+    if (commands.some(commandTooLong)) {
+        logMessage("[Command is too long]", "error");
+        return;
+    }
+    setCommandDraft("");
+    showFormatPanel(false);
+    if (!await queueCommands(commands)) return;
+    if (history.at(-1) !== draft) history.push(draft);
+    historyIndex = history.length;
+    try {
+        localStorage.setItem("rconCommandHistory", JSON.stringify(history.slice(-200)));
+    } catch (err) {
+        console.warn("Failed to save command history:", err);
+    }
+}
+
+function setCommandDraft(draft) {
+    commandInput.value = draft;
+    updateComposer();
+}
+
 window.addEventListener("pagehide", stopTransport);
 window.addEventListener("pageshow", event => {
     if (event.persisted) connect();
 });
 
 commandInput.addEventListener("keydown", e => {
+    if (e.isComposing) return;
     if (e.key === "Enter") sendCommand();
     else if (e.key === "ArrowUp") {
         if (historyIndex > 0) {
             historyIndex--;
-            commandInput.value = history[historyIndex];
+            setCommandDraft(history[historyIndex]);
             setTimeout(() => commandInput.setSelectionRange(commandInput.value.length, commandInput.value.length), 0);
         }
         e.preventDefault();
     } else if (e.key === "ArrowDown") {
         if (historyIndex < history.length - 1) {
             historyIndex++;
-            commandInput.value = history[historyIndex];
+            setCommandDraft(history[historyIndex]);
         } else {
             historyIndex = history.length;
-            commandInput.value = "";
+            setCommandDraft("");
         }
         e.preventDefault();
     }
 });
 
-document.addEventListener("keydown", (e) => {
-    if (e.key === "ArrowUp" && document.activeElement !== commandInput) {
+document.addEventListener("keydown", e => {
+    if (settingsDialog.open || e.isComposing) return;
+    if (e.key === "Escape") {
+        if (!formatPanel.hidden) {
+            showFormatPanel(false);
+            formatToggle.focus();
+        } else {
+            backBtn.click();
+        }
+        return;
+    }
+    if (e.target.closest?.("input, textarea, select, button, [contenteditable]") || !formatPanel.hidden) return;
+    if (e.key === "ArrowUp") {
         e.preventDefault();
         commandInput.focus();
     }
-});
-
-document.addEventListener("keydown", (e) => {
     const isSelectAll = (e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "a";
-
     if (isSelectAll) {
         e.preventDefault();
         commandInput.focus();
         commandInput.select();
     }
+    if (e.key.length === 1 && !e.ctrlKey && !e.metaKey && !e.altKey) commandInput.focus();
 });
 
-document.addEventListener("keydown", e=>{
-    if (
-        e.key.length === 1 &&
-        !e.ctrlKey &&
-        !e.metaKey &&
-        !e.altKey
-    ) {
-        if (document.activeElement !== commandInput)
-            commandInput.focus();
-    }
-})
-
 document.addEventListener("paste", e => {
-    if (document.activeElement !== commandInput) {
-        commandInput.focus();
-    }
-
+    if (settingsDialog.open || !formatPanel.hidden || commandInput.disabled
+            || e.target.closest?.("input, textarea, [contenteditable]")) return;
     const text = (e.clipboardData || window.clipboardData).getData("text");
-
-    const start = commandInput.selectionStart;
-    const end = commandInput.selectionEnd;
-
-    const value = commandInput.value;
-
-    commandInput.value =
-        value.slice(0, start) +
-        text +
-        value.slice(end);
-
-    const cursorPos = start + text.length;
-    commandInput.setSelectionRange(cursorPos, cursorPos);
-
+    commandInput.focus();
+    commandInput.setRangeText(text, commandInput.selectionStart, commandInput.selectionEnd, "end");
+    pendingInput = commandInput.value;
+    updateComposer();
     e.preventDefault();
 });
 
@@ -459,15 +787,15 @@ commandInput.addEventListener("touchend", () => {
     if (deltaY > 0) {
         if (historyIndex > 0) {
             historyIndex--;
-            commandInput.value = history[historyIndex];
+            setCommandDraft(history[historyIndex]);
         }
     } else {
         if (historyIndex < history.length - 1) {
             historyIndex++;
-            commandInput.value = history[historyIndex];
+            setCommandDraft(history[historyIndex]);
         } else {
             historyIndex = history.length;
-            commandInput.value = pendingInput;
+            setCommandDraft(pendingInput);
             historyBrowsing = false;
         }
     }
@@ -478,6 +806,7 @@ commandInput.addEventListener("touchend", () => {
 
 commandInput.addEventListener("input", () => {
     if (!historyBrowsing) pendingInput = commandInput.value;
+    updateComposer();
 });
 
 async function logout() {
@@ -504,6 +833,7 @@ function clearConsole() {
 updateScrollBtnPosition();
 
 document.addEventListener("keydown", (e) => {
+    if (settingsDialog.open || !formatPanel.hidden) return;
     const isClear = (e.metaKey && e.key.toLowerCase() === "k") ||
                     (e.ctrlKey && e.key.toLowerCase() === "k");
 
@@ -513,12 +843,7 @@ document.addEventListener("keydown", (e) => {
     }
 });
 
-document.addEventListener("keydown", (e) => {
-    if (e.key === "Escape") {
-        const backBtn = document.getElementById("back-to-original_page");
-        if (backBtn) backBtn.click();
-    }
-});
+connect();
 </script>
 </body>
 </html>

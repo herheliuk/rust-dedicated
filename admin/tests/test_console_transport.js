@@ -8,7 +8,7 @@ const html = fs.readFileSync(path.join(__dirname, "../templates/index.html"), "u
 const script = html.match(/<script\b[^>]*>([\s\S]*?)<\/script>/)[1];
 const settle = () => new Promise(resolve => setImmediate(resolve));
 
-function browser({ connectStatus = 200, messagesStatus = 200, commandResponse } = {}) {
+function browser({ connectStatus = 200, messagesStatus = 200, commandResponse, storage = new Map() } = {}) {
     let now = 0;
     let timerId = 0;
     let deliveredMessages = false;
@@ -20,12 +20,22 @@ function browser({ connectStatus = 200, messagesStatus = 200, commandResponse } 
     function element() {
         return {
             children: [], dataset: {}, style: {}, value: "",
-            listeners: new Map(),
+            listeners: new Map(), selectionStart: 0, selectionEnd: 0,
             classList: { add() {}, remove() {}, toggle() {} },
             addEventListener(type, handler) { this.listeners.set(type, handler); },
+            setAttribute(name, value) { this[name] = value; },
+            focus() {},
+            showModal() { this.open = true; },
+            close() { this.open = false; },
+            setSelectionRange(start, end) { this.selectionStart = start; this.selectionEnd = end; },
+            setRangeText(text, start, end) {
+                this.value = this.value.slice(0, start) + text + this.value.slice(end);
+                this.setSelectionRange(start + text.length, start + text.length);
+            },
             getBoundingClientRect: () => ({ bottom: 600 }),
             scrollHeight: 0, scrollTop: 0, clientHeight: 600,
             appendChild(child) { this.children.push(child); child.parent = this; },
+            replaceChildren(...children) { this.children = children; },
             remove() { this.parent.children.splice(this.parent.children.indexOf(this), 1); }
         };
     }
@@ -33,7 +43,12 @@ function browser({ connectStatus = 200, messagesStatus = 200, commandResponse } 
     const context = vm.createContext({
         document: {
             getElementById(id) {
-                if (!elements.has(id)) elements.set(id, element());
+                if (!elements.has(id)) {
+                    const node = element();
+                    if (id === "format-panel") node.hidden = true;
+                    if (id === "startup-commands") node.defaultValue = "fps";
+                    elements.set(id, node);
+                }
                 return elements.get(id);
             },
             createElement: element, addEventListener() {}
@@ -42,7 +57,7 @@ function browser({ connectStatus = 200, messagesStatus = 200, commandResponse } 
             innerHeight: 600, location,
             addEventListener(type, handler) { windowHandlers.set(type, handler); }
         },
-        localStorage: { getItem: () => null, setItem() {} },
+        localStorage: { getItem: key => storage.get(key) ?? null, setItem: (key, value) => storage.set(key, value) },
         performance: { now: () => now },
         requestAnimationFrame: callback => callback(),
         ResizeObserver: class { observe() {} },
@@ -52,7 +67,8 @@ function browser({ connectStatus = 200, messagesStatus = 200, commandResponse } 
             constructor(url) { this.url = url; sockets.push(this); }
             open() { this.readyState = 1; this.onopen(); }
             close() { this.readyState = 3; this.onclose?.(); }
-            send(raw) { this.sent = JSON.parse(raw); }
+            commands = [];
+            send(raw) { this.sent = JSON.parse(raw); this.commands.push(this.sent.Message); }
         },
         fetch: async (url, options) => {
             requests.push({ url, options });
@@ -70,7 +86,10 @@ function browser({ connectStatus = 200, messagesStatus = 200, commandResponse } 
                     options.signal.addEventListener("abort", () => reject(new Error("Aborted")), { once: true });
                 });
             }
-            if (url.endsWith("/command")) await commandResponse;
+            if (url.endsWith("/command")) {
+                const status = await commandResponse?.(JSON.parse(options.body).Message);
+                return response(status ?? 204);
+            }
             return response(204);
         },
         setTimeout(callback, delay) { const id = ++timerId; timers.set(id, { callback, delay }); return id; },
@@ -82,6 +101,10 @@ function browser({ connectStatus = 200, messagesStatus = 200, commandResponse } 
         context, requests, sockets, elements, location, windowHandlers,
         setTime(value) { now = value; },
         messages() { return elements.get("console-content").children.map(line => line.textContent); },
+        commands() {
+            return requests.filter(request => request.url.endsWith("/command"))
+                .map(request => JSON.parse(request.options.body).Message);
+        },
         runTimer(delay) {
             const entry = [...timers].find(([, timer]) => timer.delay === delay);
             assert.ok(entry, `Expected a ${delay}ms timer`);
@@ -163,22 +186,103 @@ test("a stalled WebSocket is closed after eight seconds while polling continues"
     await settle();
 });
 
-test("switching waits for an in-flight polling command", async () => {
+test("polling sends a batch in order before switching to WebSocket", async () => {
     let completeCommand;
     const commandResponse = new Promise(resolve => { completeCommand = resolve; });
-    const page = browser({ commandResponse });
+    const page = browser({ commandResponse: () => commandResponse });
     await settle();
-    page.elements.get("command").value = "status";
+    page.elements.get("command").value = 'status;; say "hello; world" ; fps';
     const sent = page.context.sendCommand();
     const command = page.requests.at(-1);
     page.sockets[0].open();
     assert.equal(page.requests.at(-1), command);
     assert.equal(command.options.signal.aborted, false);
+    assert.deepEqual(page.commands(), ["status"]);
 
     completeCommand();
     await sent;
-    assert.ok(page.messages().includes("> status"));
+    assert.deepEqual(page.commands(), ["status", 'say "hello; world"', "fps"]);
+    assert.deepEqual(page.messages().filter(line => line.startsWith(">")), ["> status", '> say "hello; world"', "> fps"]);
     assert.equal(page.requests.at(-1).url, "/console/poll/disconnect");
+    page.stop();
+});
+
+test("startup settings default to fps and run saved commands only on the first connection", async () => {
+    const storage = new Map();
+    const page = browser({ storage });
+    await settle();
+    page.elements.get("settings").listeners.get("click")();
+    const enabled = page.elements.get("startup-enabled");
+    const startup = page.elements.get("startup-commands");
+    assert.equal(enabled.checked, false);
+    assert.equal(startup.value, "fps");
+    enabled.checked = true;
+    startup.value = "fps; status";
+    page.elements.get("settings-form").listeners.get("submit")({ preventDefault() {} });
+    assert.deepEqual(page.commands(), []);
+    page.stop();
+
+    const reopened = browser({ storage });
+    await settle();
+    assert.deepEqual(reopened.commands(), ["fps", "status"]);
+    reopened.sockets[0].open();
+    reopened.sockets[0].close();
+    await settle();
+    assert.deepEqual(reopened.commands(), ["fps", "status"]);
+    reopened.stop();
+});
+
+test("a failed polling command stops the batch without replaying it on reconnect", async () => {
+    const page = browser({ commandResponse: command => command === "status" ? 503 : 204 });
+    await settle();
+    page.elements.get("command").value = "fps; status; say hello";
+    await page.context.sendCommand();
+    assert.deepEqual(page.commands(), ["fps", "status"]);
+    assert.ok(page.messages().some(line => line.includes("after 1 of 3 commands")));
+    page.runTimer(5000);
+    await settle();
+    assert.deepEqual(page.commands(), ["fps", "status"]);
+    page.stop();
+});
+
+test("the picker is say-only and sends literal emoji codes and color tags", async () => {
+    const page = browser();
+    await settle();
+    const command = page.elements.get("command");
+    const toggle = page.elements.get("format-toggle").listeners.get("click");
+    const emoji = page.elements.get("emoji-list").children;
+    const preview = page.elements.get("chat-preview-content");
+    assert.equal(emoji.length, 24);
+    assert.equal(emoji[4].textContent, "😄");
+
+    command.value = "status :happy:";
+    command.listeners.get("input")();
+    toggle();
+    assert.equal(page.elements.get("format-fields").disabled, true);
+    assert.equal(preview.children.length, 0);
+
+    command.value = "fps;say";
+    command.setSelectionRange(command.value.length, command.value.length);
+    command.listeners.get("input")();
+    assert.equal(page.elements.get("format-fields").disabled, false);
+    emoji[4].listeners.get("click")();
+    assert.equal(command.value, "fps;say :happy:");
+    assert.equal(preview.children[0].children[0].textContent, "😄");
+
+    toggle();
+    page.elements.get("chat-color").value = "#ff8844";
+    page.elements.get("apply-color").listeners.get("click")();
+    assert.equal(command.value, 'fps;say <color="#ff8844">:happy:</color>');
+    assert.equal(preview.children[0].children[0].style.color, "#ff8844");
+    toggle();
+    page.elements.get("chat-color").value = "#ffcc44";
+    page.elements.get("apply-color").listeners.get("click")();
+    assert.equal(command.value, 'fps;say <color="#ffcc44">:happy:</color>');
+    const socket = page.sockets[0];
+    socket.open();
+    await page.context.sendCommand();
+    assert.deepEqual(socket.commands, ["fps", 'say <color="#ffcc44">:happy:</color>']);
+    assert.equal(preview.children.length, 0);
     page.stop();
 });
 

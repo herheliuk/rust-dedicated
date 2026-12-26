@@ -135,6 +135,17 @@ echo "Downloading Carbon..."
 curl -vfL -- "${CARBON_URL:-https://github.com/CarbonCommunity/Carbon/releases/download/production_build/Carbon.Linux.Release.tar.gz}" \
   | tar -xz
 
+if [ -n "${CARBON_RSM_URL:-}" ]; then
+  echo "Downloading Carbon Ferrite RSM..."
+  mkdir -p ./HarmonyMods
+
+  rsm_path=./HarmonyMods/Carbon.Linux.Ferrite.RSM.dll
+  if ! curl -vfL -o "$rsm_path" -- "$CARBON_RSM_URL"; then
+    rm -f "$rsm_path"
+    exit 1
+  fi
+fi
+
 echo "Starting the server..."
 
 if [ -f ./carbon.sh ]; then

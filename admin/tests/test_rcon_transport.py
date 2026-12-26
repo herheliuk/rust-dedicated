@@ -418,13 +418,18 @@ def test_nonce_policy_and_security_headers(server, monkeypatch):
 
 
 def test_fallback_path_is_not_blocked_by_existing_private_route_rules(server):
-    # The deployed proxy forbids /rcon/* and /docker/*; polling must remain usable.
     proxy = (Path(__file__).resolve().parents[2] / "Caddyfile").read_text()
     assert "respond /rcon/* 403" in proxy
-    assert "respond /docker/* 403" in proxy
     paths = {route.path for route in server.app.routes}
     assert "/console/poll/connect" in paths
     assert "/rcon/poll/connect" not in paths
+
+
+def test_proxy_allows_restart_among_docker_routes():
+    proxy = (Path(__file__).resolve().parents[2] / "Caddyfile").read_text()
+    assert "respond /docker/* 403" not in proxy
+    assert re.search(r"@privateDocker\s*\{\s*path /docker/\*\s+not path /docker/restart\s*\}", proxy)
+    assert "respond @privateDocker 403" in proxy
 
 
 @pytest.mark.parametrize("peer", ["172.20.0.2", "172.20.0.3", "10.0.0.5", "fd00::2"])
@@ -472,6 +477,16 @@ def test_restart_hook_accepts_internal_containers_without_login_or_dns(server, m
     asyncio.run(scenario())
 
 
+def test_restart_hook_accepts_unauthenticated_forwarded_requests(server):
+    headers = {"Origin": "https://example.test", "X-Forwarded-For": "8.8.8.8"}
+    with TestClient(server.app, client=("8.8.8.8", 12345)) as caller:
+        assert caller.get("/docker/restart", headers=headers).status_code == 405
+        assert not server.test_connections
+        assert caller.post("/docker/restart", headers=headers).status_code == 201
+        assert server.test_connections[0].commands == ["restart 0"]
+        assert server.test_connections[0].closed
+
+
 @pytest.mark.parametrize("peer,headers", [
     ("8.8.8.8", {}),
     ("2606:4700:4700::1111", {}),
@@ -485,10 +500,9 @@ def test_restart_hook_accepts_internal_containers_without_login_or_dns(server, m
     ("172.20.0.2", {"X-Forwarded-Proto": "https"}),
     ("172.20.0.2", {"Forwarded": "for=172.20.0.2"}),
 ])
-def test_internal_routes_reject_public_browser_and_forwarded_requests(server, peer, headers):
+def test_internal_rcon_rejects_public_browser_and_forwarded_requests(server, peer, headers):
     with TestClient(server.app, client=(peer, 12345),
                     cookies={server.AUTH_COOKIE: "owner"}) as caller:
-        assert caller.post("/docker/restart", headers=headers).status_code == 403
         with pytest.raises(WebSocketDisconnect) as denied:
             with caller.websocket_connect("/rcon/ws", headers=headers):
                 pytest.fail("Non-internal websocket accepted")

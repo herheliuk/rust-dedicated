@@ -95,7 +95,7 @@ def same_origin(connection):
 
 
 def require_internal_request(connection):
-    # Internal routes are not published by Docker or exposed through Caddy.
+    # Docker and Caddy keep the raw RCON websocket internal.
     forwarded = any(name.lower().startswith("x-forwarded-") for name in connection.headers)
     if (connection.client is None or forwarded or "forwarded" in connection.headers
             or "origin" in connection.headers):
@@ -412,8 +412,7 @@ async def logout(request: Request):
     return response
 
 @app.post("/docker/restart")
-async def restart_docker(request: Request):
-    require_internal_request(request)
+async def restart_docker():
     try:
         async with AsyncExitStack() as stack:
             async with asyncio.timeout(10):

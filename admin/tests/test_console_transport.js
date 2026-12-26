@@ -74,7 +74,15 @@ function browser({ connectStatus = 200, messagesStatus = 200, commandResponse, s
             open() { this.readyState = 1; this.onopen(); }
             close() { this.readyState = 3; this.onclose?.(); }
             commands = [];
-            send(raw) { this.sent = JSON.parse(raw); this.commands.push(this.sent.Message); }
+            handoffStarted = false;
+            send(raw) {
+                if (raw === "switch_to_websocket") {
+                    this.handoffStarted = true;
+                    return;
+                }
+                this.sent = JSON.parse(raw);
+                this.commands.push(this.sent.Message);
+            }
         },
         fetch: async (url, options) => {
             requests.push({ url, options });
@@ -127,7 +135,7 @@ function browser({ connectStatus = 200, messagesStatus = 200, commandResponse, s
     };
 }
 
-test("switching to WebSocket closes the outstanding poll after five seconds", async () => {
+test("WebSocket takes over the polling session without aborting the outstanding request", async () => {
     const page = browser();
     assert.equal(page.requests[0].url, "/console/poll/connect");
     assert.equal(page.sockets.length, 0);
@@ -139,8 +147,10 @@ test("switching to WebSocket closes the outstanding poll after five seconds", as
     assert.equal(page.elements.get("command").disabled, false);
 
     const socket = page.sockets[0];
+    assert.equal(new URL(socket.url).searchParams.get("poll_session"), "owned-session");
     socket.open();
     await settle();
+    assert.equal(socket.handoffStarted, true);
     assert.equal(poll.options.signal.aborted, false);
     assert.equal(page.requests.at(-1), poll);
 
@@ -151,14 +161,15 @@ test("switching to WebSocket closes the outstanding poll after five seconds", as
     assert.deepEqual(socket.sent, { Message: "status" });
     assert.equal(page.requests.at(-1), poll);
 
-    page.runTimer(5000);
+    page.completePoll();
     await settle();
-    assert.equal(poll.options.signal.aborted, true);
+    assert.equal(poll.options.signal.aborted, false);
+    assert.equal(page.requests.at(-1), poll);
+
+    page.stop();
     const disconnect = page.requests.at(-1);
     assert.equal(disconnect.url, "/console/poll/disconnect");
     assert.equal(disconnect.options.headers["X-RCON-Session"], "owned-session");
-    page.stop();
-    assert.equal(page.requests.at(-1), disconnect);
 });
 
 test("a poll can finish during the WebSocket handoff without starting another poll", async () => {
@@ -171,8 +182,8 @@ test("a poll can finish during the WebSocket handoff without starting another po
     assert.ok(page.messages().includes("final polling message"));
     assert.equal(page.requests.length, requestCount);
 
-    page.runTimer(5000);
-    assert.equal(page.requests.at(-1).url, "/console/poll/disconnect");
+    page.sockets[0].onmessage({ data: "later reply over WebSocket" });
+    assert.ok(page.messages().includes("later reply over WebSocket"));
     page.stop();
 });
 
@@ -227,7 +238,9 @@ test("polling sends a batch in order before switching to WebSocket", async () =>
     page.elements.get("command").value = 'status;; say "hello; world" ; fps';
     const sent = page.context.sendCommand();
     const command = page.requests.at(-1);
-    page.sockets[0].open();
+    const socket = page.sockets[0];
+    socket.open();
+    assert.equal(socket.handoffStarted, false);
     assert.equal(page.requests.at(-1), command);
     assert.equal(command.options.signal.aborted, false);
     assert.deepEqual(page.commands(), ["status"]);
@@ -236,9 +249,8 @@ test("polling sends a batch in order before switching to WebSocket", async () =>
     await sent;
     assert.deepEqual(page.commands(), ["status", 'say "hello; world"', "fps"]);
     assert.deepEqual(page.messages().filter(line => line.startsWith(">")), ["> status", '> say "hello; world"', "> fps"]);
+    assert.equal(socket.handoffStarted, true);
     assert.equal(page.requests.at(-1).url, "/console/poll/command");
-    page.runTimer(5000);
-    assert.equal(page.requests.at(-1).url, "/console/poll/disconnect");
     page.stop();
 });
 

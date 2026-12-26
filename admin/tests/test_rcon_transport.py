@@ -3,7 +3,7 @@ import importlib
 import json
 import re
 from pathlib import Path
-from time import time
+from time import monotonic, time
 
 import httpx2
 import pytest
@@ -240,6 +240,77 @@ def test_authenticated_websocket_still_works(server):
             server.TOKENS.clear()
             with pytest.raises(WebSocketDisconnect):
                 socket.receive_text()
+
+
+@pytest.mark.parametrize("finish_poll_with_message", [True, False])
+def test_websocket_handoff_delivers_late_polling_replies(server, monkeypatch, finish_poll_with_message):
+    async def wait_until(predicate):
+        async with asyncio.timeout(2):
+            while not predicate():
+                await asyncio.sleep(0.001)
+
+    async def read_poll():
+        async with client(server) as browser:
+            return await browser.post("/console/poll/messages", headers=poll_headers)
+
+    with TestClient(server.app, base_url="https://console.test") as browser:
+        browser.cookies.set(server.AUTH_COOKIE, "owner")
+        session_id = browser.post("/console/poll/connect", headers=HEADERS).json()["session"]
+        poll_headers = {"X-RCON-Session": session_id}
+        assert browser.post("/console/poll/messages", headers=poll_headers | HEADERS).json() == {
+            "messages": ["hello"]
+        }
+        upstream, = server.test_connections
+        session = server.POLL_SESSIONS[session_id]
+        pending = browser.portal.start_task_soon(read_poll)
+        browser.portal.call(wait_until, lambda: not session.poll_finished.is_set())
+
+        async def defer_reply(raw):
+            upstream.commands.append(json.loads(raw)["Message"])
+
+        original_send = upstream.send
+        monkeypatch.setattr(upstream, "send", defer_reply)
+        with browser.websocket_connect(f"wss://console.test/?poll_session={session_id}",
+                                       headers={"Origin": "https://console.test"}) as socket:
+            assert browser.post("/console/poll/command", headers=poll_headers | HEADERS,
+                                json={"Message": "status"}).status_code == 204
+            started = monotonic()
+            socket.send_text("switch_to_websocket")
+            browser.portal.call(wait_until, lambda: session.websocket_active)
+            for path in ("messages", "command"):
+                assert browser.post(f"/console/poll/{path}", headers=poll_headers | HEADERS).status_code == 409
+            assert not pending.done()
+
+            if finish_poll_with_message:
+                browser.portal.call(upstream.messages.put, json.dumps({"Message": "last HTTP reply"}))
+                assert pending.result(timeout=2).json() == {"messages": ["last HTTP reply"]}
+            else:
+                assert pending.result(timeout=8).json() == {"messages": []}
+                assert monotonic() - started >= 5
+
+            browser.portal.call(upstream.messages.put, json.dumps({"Message": "late status reply"}))
+            assert socket.receive_text() == "late status reply"
+            monkeypatch.setattr(upstream, "send", original_send)
+            socket.send_json({"Message": "fps"})
+            assert socket.receive_text() == "command accepted"
+            assert upstream.commands == ["status", "fps"]
+            assert server.test_connections == [upstream]
+            socket.close()
+            browser.portal.call(upstream.closed_event.wait)
+    assert not server.POLL_SESSIONS
+    assert not server.LIMITS.connections
+
+
+def test_websocket_cannot_attach_to_another_login_poll_session(server):
+    with TestClient(server.app, base_url="https://console.test") as browser:
+        browser.cookies.set(server.AUTH_COOKIE, "owner")
+        session_id = browser.post("/console/poll/connect", headers=HEADERS).json()["session"]
+        browser.cookies.set(server.AUTH_COOKIE, "other")
+        with pytest.raises(WebSocketDisconnect) as denied:
+            with browser.websocket_connect(f"wss://console.test/?poll_session={session_id}",
+                                           headers={"Origin": "https://console.test"}):
+                pytest.fail("Another login attached to the polling session")
+        assert denied.value.code == 4404
 
 
 @pytest.mark.parametrize("origin", [None, "null", "http://console.test",

@@ -227,7 +227,6 @@ let connectionAttempt = 0;
 let transport = null;
 let pollSession = null;
 let pollController = null;
-let pollDisconnectTimer;
 let pendingPollCommands = 0;
 let commandQueue = null;
 let firstConnection = true;
@@ -742,7 +741,6 @@ resizeObserver.observe(inputArea);
 resizeObserver.observe(consoleContainer);
 
 function stopPolling() {
-    clearTimeout(pollDisconnectTimer);
     if (pollController) pollController.abort();
     pollController = null;
     if (pollSession) {
@@ -841,14 +839,19 @@ async function connectPolling(attempt, probeDelay) {
 
 function switchToWebSocket() {
     if (!ws || ws.readyState !== WebSocket.OPEN || transport !== "polling" || pendingPollCommands) return;
+    try {
+        ws.send("switch_to_websocket");
+    } catch {
+        closeWebSocket();
+        return;
+    }
     transport = "websocket";
-    pollDisconnectTimer = setTimeout(stopPolling, 5000);
 }
 
 function probeWebSocket() {
     let socket;
     try {
-        socket = new WebSocket(`wss://${window.location.host}/`);
+        socket = new WebSocket(`wss://${window.location.host}/?poll_session=${encodeURIComponent(pollSession)}`);
     } catch {
         return;
     }

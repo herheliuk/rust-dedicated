@@ -9,13 +9,14 @@ html,body{height:100%;margin:0;padding:0;font-family:monospace;background:#1e1e1
 body{display:flex;flex-direction:column;overflow:hidden}
 #console{flex:1;display:flex;flex-direction:column;overflow:auto;background:#000;padding:.6rem;box-sizing:border-box;border-bottom:.15rem solid #333;white-space:pre;position:relative}
 #console-content{display:flex;flex-direction:column;margin-top:auto}
+#console-content[data-hide-command-echoes="true"] .command-echo{display:none}
 #scroll-bottom{position:fixed;right:1rem;bottom:1rem;background:rgba(50,50,50,.9);color:#fff;border:.08rem solid #666;border-radius:.3rem;width:2.4rem;height:2.4rem;display:flex;align-items:center;justify-content:center;font-size:1.2rem;cursor:pointer;opacity:0;pointer-events:none;transition:opacity .18s ease, transform .18s ease, background .2s;z-index:1000}
 #scroll-bottom.visible{opacity:1;pointer-events:all}
 #scroll-bottom:hover{background:#444}
 .console-line{background:#111;color:#ddd;padding:.6rem .8rem;border:.08rem solid #333;border-radius:.4rem;margin:.4rem 0;font-size:1rem;line-height:1.4;word-break:normal;overflow-x:auto;white-space:pre}
 #input-area{display:grid;gap:.5rem;padding:.65rem;background:#141414}
 #composer{position:relative;display:flex;gap:.5rem;min-width:0}
-#command,#startup-commands,#steam-id{box-sizing:border-box;padding:.7rem .8rem;background:#222;color:#fff;border:1px solid #3b3b3b;border-radius:.45rem;font:inherit;min-width:0}
+#command,#startup-commands,#steam-id,.scheduled-message input{box-sizing:border-box;padding:.7rem .8rem;background:#222;color:#fff;border:1px solid #3b3b3b;border-radius:.45rem;font:inherit;min-width:0}
 #command{flex:1}
 #command:disabled{opacity:.5;cursor:not-allowed}
 button:focus-visible,input:focus-visible{outline:2px solid #f7b178;outline-offset:2px}
@@ -48,8 +49,13 @@ button:focus-visible,input:focus-visible{outline:2px solid #f7b178;outline-offse
 .console-dialog::backdrop{background:#000a}
 .dialog-form{display:grid;gap:.8rem}
 .settings-toggle{display:flex;align-items:center;gap:.55rem}
-#startup-enabled{margin:0;width:1.1rem;height:1.1rem;accent-color:#f7b178}
+.settings-toggle input{margin:0;width:1.1rem;height:1.1rem;accent-color:#f7b178}
 .dialog-field{display:grid;gap:.3rem}
+.scheduled-messages{display:grid;gap:.5rem;justify-items:start}
+.scheduled-messages h3{margin:0;font-size:1rem}
+#scheduled-message-list{display:grid;gap:.6rem;width:100%}
+.scheduled-message{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:.5rem;align-items:end;border-top:1px solid #514237;padding-top:.6rem}
+.scheduled-message .dialog-field:first-child{grid-column:1/-1}
 .dialog-actions{display:flex;justify-content:flex-end;gap:.5rem}
 .console-dialog .dialog-error{margin:0;color:#ff9d96}
 #button-container { position: absolute; top: .8rem; right: .8rem; display: flex; flex-wrap: wrap; justify-content: flex-end; max-width: calc(100% - 5rem); gap: .5rem; z-index: 1200; }
@@ -144,6 +150,13 @@ pre.json{white-space:pre;overflow-x:auto;background:#111;padding:.4rem;border:.0
             <input type="text" id="startup-commands" value="fps" autocomplete="off" spellcheck="false" aria-describedby="startup-hint">
         </label>
         <p id="startup-hint">Runs once when you open the console. Separate commands with <code>;</code> to send them in order.</p>
+        <label class="settings-toggle"><input type="checkbox" id="hide-command-echoes"> Hide command lines in the console</label>
+        <section class="scheduled-messages" aria-labelledby="scheduled-messages-title">
+            <h3 id="scheduled-messages-title">Scheduled chat messages</h3>
+            <p>Messages repeat while this console page is open.</p>
+            <div id="scheduled-message-list"></div>
+            <button id="add-scheduled-message" class="dialog-button" type="button">Add message</button>
+        </section>
         <p id="settings-error" class="dialog-error" role="alert" hidden></p>
         <div class="dialog-actions">
             <button id="cancel-settings" class="dialog-button" type="button">Cancel</button>
@@ -151,6 +164,17 @@ pre.json{white-space:pre;overflow-x:auto;background:#111;padding:.4rem;border:.0
         </div>
     </form>
 </dialog>
+<template id="scheduled-message-template">
+    <div class="scheduled-message">
+        <label class="dialog-field">Message
+            <input class="scheduled-message-text" type="text" required>
+        </label>
+        <label class="dialog-field">Interval (seconds)
+            <input class="scheduled-message-interval" type="number" min="1" max="2147483" step="1" required>
+        </label>
+        <button class="dialog-button remove-scheduled-message" type="button">Remove</button>
+    </div>
+</template>
 <dialog id="steam-dialog" class="console-dialog" aria-labelledby="steam-title">
     <form id="steam-form" class="dialog-form">
         <h2 id="steam-title">Show on Steam</h2>
@@ -186,6 +210,9 @@ const previewContent = document.getElementById("chat-preview-content");
 const settingsDialog = document.getElementById("settings-dialog");
 const startupEnabled = document.getElementById("startup-enabled");
 const startupInput = document.getElementById("startup-commands");
+const hideCommandEchoesInput = document.getElementById("hide-command-echoes");
+const scheduledMessageList = document.getElementById("scheduled-message-list");
+const scheduledMessageTemplate = document.getElementById("scheduled-message-template");
 const settingsError = document.getElementById("settings-error");
 const steamButton = document.getElementById("show-on-steam");
 const steamDialog = document.getElementById("steam-dialog");
@@ -231,6 +258,8 @@ let pendingPollCommands = 0;
 let commandQueue = null;
 let firstConnection = true;
 let startupSettings = { enabled: false, commands: startupInput.defaultValue };
+let scheduledMessages = [];
+let scheduledMessageTimers = new Set();
 let recentChatColors = [];
 
 try {
@@ -247,6 +276,10 @@ try {
     const saved = JSON.parse(localStorage.getItem(settingsKey));
     if (saved && typeof saved.commands === "string") {
         startupSettings = { enabled: saved.enabled === true, commands: saved.commands };
+    }
+    consoleContent.dataset.hideCommandEchoes = String(saved?.hideCommandEchoes === true);
+    if (Array.isArray(saved?.scheduledMessages)) {
+        scheduledMessages = saved.scheduledMessages.filter(validScheduledMessage);
     }
 } catch (err) {
     console.warn("Failed to load RCON settings:", err);
@@ -584,25 +617,56 @@ for (const event of ["select", "click", "keyup"]) {
     commandInput.addEventListener(event, () => updateFormatTools());
 }
 
+function validScheduledMessage(message) {
+    return typeof message?.text === "string" && message.text.trim().length > 0
+        && Number.isInteger(message.seconds) && message.seconds >= 1 && message.seconds <= 2_147_483;
+}
+
+function addScheduledMessageRow({ text = "", seconds = 60 } = {}) {
+    const row = scheduledMessageTemplate.content.firstElementChild.cloneNode(true);
+    const messageInput = row.querySelector(".scheduled-message-text");
+    messageInput.value = text;
+    row.querySelector(".scheduled-message-interval").value = String(seconds);
+    row.querySelector(".remove-scheduled-message").addEventListener("click", () => row.remove());
+    scheduledMessageList.appendChild(row);
+    return messageInput;
+}
+
 document.getElementById("settings").addEventListener("click", () => {
     showFormatPanel(false);
     startupEnabled.checked = startupSettings.enabled;
     startupInput.value = startupSettings.commands;
+    hideCommandEchoesInput.checked = consoleContent.dataset.hideCommandEchoes === "true";
+    scheduledMessageList.replaceChildren();
+    for (const message of scheduledMessages) addScheduledMessageRow(message);
     settingsError.hidden = true;
     settingsDialog.showModal();
 });
+document.getElementById("add-scheduled-message").addEventListener("click", () => addScheduledMessageRow().focus());
 document.getElementById("cancel-settings").addEventListener("click", () => settingsDialog.close());
 document.getElementById("settings-form").addEventListener("submit", event => {
     event.preventDefault();
     const settings = { enabled: startupEnabled.checked, commands: startupInput.value.trim() };
+    const messages = Array.from(scheduledMessageList.children, row => ({
+        text: row.querySelector(".scheduled-message-text").value.trim(),
+        seconds: Number(row.querySelector(".scheduled-message-interval").value)
+    }));
     const commands = splitCommands(settings.commands);
     let error;
     if (settings.enabled && !commands.length) error = "Enter at least one startup command.";
     else if (commands.some(commandTooLong)) error = "A startup command is too long.";
+    else if (!messages.every(validScheduledMessage)) error = "Enter a message and a valid interval in seconds for each scheduled message.";
     else {
         try {
-            localStorage.setItem(settingsKey, JSON.stringify(settings));
+            const hideCommandEchoes = hideCommandEchoesInput.checked;
+            localStorage.setItem(settingsKey, JSON.stringify({ ...settings, hideCommandEchoes, scheduledMessages: messages }));
             startupSettings = settings;
+            consoleContent.dataset.hideCommandEchoes = String(hideCommandEchoes);
+            if (messages.length !== scheduledMessages.length || messages.some(({ text, seconds }, index) =>
+                text !== scheduledMessages[index].text || seconds !== scheduledMessages[index].seconds)) {
+                scheduledMessages = messages;
+                startScheduledMessages();
+            }
             settingsDialog.close();
             return;
         } catch {
@@ -689,7 +753,7 @@ function updateScrollBtnPosition() {
 function logMessage(message, type = "info") {
     const trimmed = message.trim();
     const el = document.createElement("pre");
-    el.className = "console-line";
+    el.className = type === "command" ? "console-line command-echo" : "console-line";
     el.dataset.receivedAt = performance.now();
 
     if (trimmed.startsWith("{") || trimmed.startsWith("[")) {
@@ -708,7 +772,7 @@ function logMessage(message, type = "info") {
     }
 
     if (type === "error") el.style.color = "#f55";
-    if (type === "sent") el.style.color = "#5f5";
+    if (type === "sent" || type === "command") el.style.color = "#5f5";
 
     const nearBottom = consoleContainer.scrollHeight - consoleContainer.scrollTop - consoleContainer.clientHeight < 50;
     consoleContent.appendChild(el);
@@ -759,12 +823,40 @@ function closeWebSocket() {
     if (socket) socket.close();
 }
 
+function stopScheduledMessages() {
+    for (const timer of scheduledMessageTimers) clearTimeout(timer);
+    scheduledMessageTimers = new Set();
+}
+
+function startScheduledMessages() {
+    stopScheduledMessages();
+    if (!transport) return;
+    const timers = scheduledMessageTimers;
+    const isScheduled = () => timers === scheduledMessageTimers;
+    for (const { text, seconds } of scheduledMessages) {
+        const escaped = text.replace(/[\r\n]+/g, " ").replace(/[\\"]/g, character => "\\" + character);
+        const commands = splitChatMessage(escaped, true).map(part => `say "${part}"`);
+        if (!commands.length) continue;
+        const schedule = () => {
+            const timer = setTimeout(async () => {
+                timers.delete(timer);
+                if (!isScheduled()) return;
+                await queueCommands(commands, isScheduled);
+                if (isScheduled()) schedule();
+            }, seconds * 1000);
+            timers.add(timer);
+        };
+        schedule();
+    }
+}
+
 function stopTransport() {
     connectionAttempt++;
     transport = null;
     commandInput.disabled = true;
     updateFormatTools();
     clearTimeout(reconnectTimer);
+    stopScheduledMessages();
     closeWebSocket();
     stopPolling();
     pendingPollCommands = 0;
@@ -825,6 +917,7 @@ async function connectPolling(attempt, probeDelay) {
                 else if (commands.length) queueCommands(commands);
             }
         }
+        startScheduledMessages();
         if (probeDelay) webSocketTimer = setTimeout(probeWebSocket, probeDelay);
         else probeWebSocket();
         while (attempt === connectionAttempt && transport === "polling") {
@@ -879,9 +972,9 @@ function connect(probeDelay = 0) {
     connectPolling(connectionAttempt, probeDelay);
 }
 
-function queueCommands(commands) {
+function queueCommands(commands, canSend = () => true) {
     const attempt = connectionAttempt;
-    const send = () => sendCommands(commands, attempt);
+    const send = () => sendCommands(commands, attempt, canSend);
     const batch = commandQueue ? commandQueue.then(send) : send();
     commandQueue = batch;
     return batch.finally(() => {
@@ -889,7 +982,8 @@ function queueCommands(commands) {
     });
 }
 
-async function sendCommands(commands, attempt) {
+async function sendCommands(commands, attempt, canSend) {
+    if (!canSend()) return false;
     if (attempt !== connectionAttempt) {
         logMessage("[Connection changed before queued commands could be sent]", "error");
         return false;
@@ -899,6 +993,7 @@ async function sendCommands(commands, attempt) {
     let sent = 0;
     try {
         for (const command of commands) {
+            if (!canSend()) return false;
             if (usingPolling) {
                 await pollRequest("command", pollController, pollSession, command);
             } else {
@@ -907,7 +1002,7 @@ async function sendCommands(commands, attempt) {
             }
             if (attempt !== connectionAttempt) return false;
             sent++;
-            logMessage("> " + command, "sent");
+            logMessage("> " + command, "command");
             rememberSentChatColors(command);
         }
         return true;

@@ -51,6 +51,18 @@ function browser({ connectStatus = 200, messagesStatus = 200, commandResponse, s
                     const node = element();
                     if (id === "format-panel") node.hidden = true;
                     if (id === "startup-commands") node.defaultValue = "fps";
+                    if (id === "scheduled-message-template") {
+                        node.content = { firstElementChild: { cloneNode() {
+                            const row = element();
+                            const controls = new Map([
+                                [".scheduled-message-text", element()],
+                                [".scheduled-message-interval", element()],
+                                [".remove-scheduled-message", element()]
+                            ]);
+                            row.querySelector = selector => controls.get(selector);
+                            return row;
+                        } } };
+                    }
                     elements.set(id, node);
                 }
                 return elements.get(id);
@@ -125,6 +137,7 @@ function browser({ connectStatus = 200, messagesStatus = 200, commandResponse, s
             return requests.filter(request => request.url.endsWith("/command"))
                 .map(request => JSON.parse(request.options.body).Message);
         },
+        hasTimer(delay) { return [...timers.values()].some(timer => timer.delay === delay); },
         runTimer(delay) {
             const entry = [...timers].find(([, timer]) => timer.delay === delay);
             assert.ok(entry, `Expected a ${delay}ms timer`);
@@ -133,6 +146,13 @@ function browser({ connectStatus = 200, messagesStatus = 200, commandResponse, s
         },
         stop() { context.stopTransport(); }
     };
+}
+
+function addScheduledMessage(page, text, seconds) {
+    page.elements.get("add-scheduled-message").listeners.get("click")();
+    const row = page.elements.get("scheduled-message-list").children.at(-1);
+    row.querySelector(".scheduled-message-text").value = text;
+    row.querySelector(".scheduled-message-interval").value = String(seconds);
 }
 
 test("WebSocket takes over the polling session without aborting the outstanding request", async () => {
@@ -278,6 +298,94 @@ test("startup settings default to fps and run saved commands only on the first c
     reopened.sockets[0].close();
     await settle();
     assert.deepEqual(reopened.commands(), expected);
+    reopened.stop();
+});
+
+test("saved chat messages repeat on their own intervals only while the console is open", async () => {
+    const storage = new Map();
+    const page = browser({ storage });
+    await settle();
+    page.elements.get("settings").listeners.get("click")();
+    addScheduledMessage(page, String.raw`Server says "hi"; read C:\Rust`, 13);
+    addScheduledMessage(page, "Welcome", 17);
+    page.elements.get("settings-form").listeners.get("submit")({ preventDefault() {} });
+    assert.deepEqual(page.commands(), []);
+
+    page.runTimer(13000);
+    await settle();
+    assert.deepEqual(page.commands(), [String.raw`say "Server says \"hi\"; read C:\\Rust"`]);
+    const socket = page.sockets[0];
+    socket.open();
+    page.runTimer(17000);
+    await settle();
+    page.runTimer(13000);
+    await settle();
+    assert.deepEqual(socket.commands, ["say \"Welcome\"", String.raw`say "Server says \"hi\"; read C:\\Rust"`]);
+
+    page.windowHandlers.get("pagehide")();
+    assert.equal(page.hasTimer(13000), false);
+    assert.equal(page.hasTimer(17000), false);
+    const reopened = browser({ storage });
+    await settle();
+    assert.deepEqual(reopened.commands(), []);
+    assert.equal(reopened.hasTimer(13000), true);
+    assert.equal(reopened.hasTimer(17000), true);
+    reopened.stop();
+});
+
+test("removing a scheduled message cancels a send waiting behind another command", async () => {
+    let completeCommand;
+    const commandResponse = new Promise(resolve => { completeCommand = resolve; });
+    const page = browser({ commandResponse: () => commandResponse });
+    await settle();
+    const openSettings = page.elements.get("settings").listeners.get("click");
+    const saveSettings = () => page.elements.get("settings-form").listeners.get("submit")({ preventDefault() {} });
+    openSettings();
+    addScheduledMessage(page, "Welcome", 13);
+    saveSettings();
+
+    page.elements.get("command").value = "status";
+    const sent = page.context.sendCommand();
+    page.runTimer(13000);
+    openSettings();
+    const row = page.elements.get("scheduled-message-list").children[0];
+    row.querySelector(".remove-scheduled-message").listeners.get("click")();
+    saveSettings();
+    completeCommand();
+    await sent;
+    await settle();
+    assert.deepEqual(page.commands(), ["status"]);
+    assert.equal(page.hasTimer(13000), false);
+    page.stop();
+});
+
+test("hiding command lines applies to existing and future sends and preserves console replies", async () => {
+    const storage = new Map();
+    const page = browser({ storage });
+    await settle();
+    const socket = page.sockets[0];
+    socket.open();
+    const command = page.elements.get("command");
+    command.value = "status";
+    await page.context.sendCommand();
+
+    page.elements.get("settings").listeners.get("click")();
+    page.elements.get("hide-command-echoes").checked = true;
+    page.elements.get("settings-form").listeners.get("submit")({ preventDefault() {} });
+    command.value = "fps";
+    await page.context.sendCommand();
+    socket.onmessage({ data: "server reply" });
+    const consoleContent = page.elements.get("console-content");
+    assert.match(html, /\[data-hide-command-echoes="true"\] \.command-echo\{display:none\}/);
+    assert.equal(consoleContent.dataset.hideCommandEchoes, "true");
+    assert.deepEqual(consoleContent.children.filter(line => line.className.includes("command-echo"))
+        .map(line => line.textContent), ["> status", "> fps"]);
+    assert.equal(consoleContent.children.at(-1).className, "console-line");
+    assert.equal(consoleContent.children.at(-1).textContent, "server reply");
+    page.stop();
+
+    const reopened = browser({ storage });
+    assert.equal(reopened.elements.get("console-content").dataset.hideCommandEchoes, "true");
     reopened.stop();
 });
 

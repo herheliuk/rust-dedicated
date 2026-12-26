@@ -16,7 +16,7 @@ body{display:flex;flex-direction:column;overflow:hidden}
 .console-line{background:#111;color:#ddd;padding:.6rem .8rem;border:.08rem solid #333;border-radius:.4rem;margin:.4rem 0;font-size:1rem;line-height:1.4;word-break:normal;overflow-x:auto;white-space:pre}
 #input-area{display:grid;gap:.5rem;padding:.65rem;background:#141414}
 #composer{position:relative;display:flex;gap:.5rem;min-width:0}
-#command,#startup-commands,#steam-id,.scheduled-message input{box-sizing:border-box;padding:.7rem .8rem;background:#222;color:#fff;border:1px solid #3b3b3b;border-radius:.45rem;font:inherit;min-width:0}
+#command,#startup-commands,#steam-id,.scheduled-command input{box-sizing:border-box;padding:.7rem .8rem;background:#222;color:#fff;border:1px solid #3b3b3b;border-radius:.45rem;font:inherit;min-width:0}
 #command{flex:1}
 #command:disabled{opacity:.5;cursor:not-allowed}
 button:focus-visible,input:focus-visible{outline:2px solid #f7b178;outline-offset:2px}
@@ -51,11 +51,11 @@ button:focus-visible,input:focus-visible{outline:2px solid #f7b178;outline-offse
 .settings-toggle{display:flex;align-items:center;gap:.55rem}
 .settings-toggle input{margin:0;width:1.1rem;height:1.1rem;accent-color:#f7b178}
 .dialog-field{display:grid;gap:.3rem}
-.scheduled-messages{display:grid;gap:.5rem;justify-items:start}
-.scheduled-messages h3{margin:0;font-size:1rem}
-#scheduled-message-list{display:grid;gap:.6rem;width:100%}
-.scheduled-message{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:.5rem;align-items:end;border-top:1px solid #514237;padding-top:.6rem}
-.scheduled-message .dialog-field:first-child{grid-column:1/-1}
+.scheduled-commands{display:grid;gap:.5rem;justify-items:start}
+.scheduled-commands h3{margin:0;font-size:1rem}
+#scheduled-command-list{display:grid;gap:.6rem;width:100%}
+.scheduled-command{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:.5rem;align-items:end;border-top:1px solid #514237;padding-top:.6rem}
+.scheduled-command .dialog-field:first-child{grid-column:1/-1}
 .dialog-actions{display:flex;justify-content:flex-end;gap:.5rem}
 .console-dialog .dialog-error{margin:0;color:#ff9d96}
 #button-container { position: absolute; top: .8rem; right: .8rem; display: flex; flex-wrap: wrap; justify-content: flex-end; max-width: calc(100% - 5rem); gap: .5rem; z-index: 1200; }
@@ -151,11 +151,11 @@ pre.json{white-space:pre;overflow-x:auto;background:#111;padding:.4rem;border:.0
         </label>
         <p id="startup-hint">Runs once when you open the console. Separate commands with <code>;</code> to send them in order.</p>
         <label class="settings-toggle"><input type="checkbox" id="hide-command-echoes"> Hide command lines in the console</label>
-        <section class="scheduled-messages" aria-labelledby="scheduled-messages-title">
-            <h3 id="scheduled-messages-title">Scheduled chat messages</h3>
-            <p>Messages repeat while this console page is open.</p>
-            <div id="scheduled-message-list"></div>
-            <button id="add-scheduled-message" class="dialog-button" type="button">Add message</button>
+        <section class="scheduled-commands" aria-labelledby="scheduled-commands-title">
+            <h3 id="scheduled-commands-title">Scheduled commands</h3>
+            <p>Commands repeat while this console page is open. Use <code>say</code> to send a chat message.</p>
+            <div id="scheduled-command-list"></div>
+            <button id="add-scheduled-command" class="dialog-button" type="button">Add command</button>
         </section>
         <p id="settings-error" class="dialog-error" role="alert" hidden></p>
         <div class="dialog-actions">
@@ -164,15 +164,15 @@ pre.json{white-space:pre;overflow-x:auto;background:#111;padding:.4rem;border:.0
         </div>
     </form>
 </dialog>
-<template id="scheduled-message-template">
-    <div class="scheduled-message">
-        <label class="dialog-field">Message
-            <input class="scheduled-message-text" type="text" required>
+<template id="scheduled-command-template">
+    <div class="scheduled-command">
+        <label class="dialog-field">Command
+            <input class="scheduled-command-text" type="text" required>
         </label>
         <label class="dialog-field">Interval (seconds)
-            <input class="scheduled-message-interval" type="number" min="1" max="2147483" step="1" required>
+            <input class="scheduled-command-interval" type="number" min="1" max="2147483" step="1" required>
         </label>
-        <button class="dialog-button remove-scheduled-message" type="button">Remove</button>
+        <button class="dialog-button remove-scheduled-command" type="button">Remove</button>
     </div>
 </template>
 <dialog id="steam-dialog" class="console-dialog" aria-labelledby="steam-title">
@@ -211,8 +211,8 @@ const settingsDialog = document.getElementById("settings-dialog");
 const startupEnabled = document.getElementById("startup-enabled");
 const startupInput = document.getElementById("startup-commands");
 const hideCommandEchoesInput = document.getElementById("hide-command-echoes");
-const scheduledMessageList = document.getElementById("scheduled-message-list");
-const scheduledMessageTemplate = document.getElementById("scheduled-message-template");
+const scheduledCommandList = document.getElementById("scheduled-command-list");
+const scheduledCommandTemplate = document.getElementById("scheduled-command-template");
 const settingsError = document.getElementById("settings-error");
 const steamButton = document.getElementById("show-on-steam");
 const steamDialog = document.getElementById("steam-dialog");
@@ -258,8 +258,8 @@ let pendingPollCommands = 0;
 let commandQueue = null;
 let firstConnection = true;
 let startupSettings = { enabled: false, commands: startupInput.defaultValue };
-let scheduledMessages = [];
-let scheduledMessageTimers = new Set();
+let scheduledCommands = [];
+let scheduledCommandTimers = new Set();
 let recentChatColors = [];
 
 try {
@@ -278,8 +278,13 @@ try {
         startupSettings = { enabled: saved.enabled === true, commands: saved.commands };
     }
     consoleContent.dataset.hideCommandEchoes = String(saved?.hideCommandEchoes === true);
-    if (Array.isArray(saved?.scheduledMessages)) {
-        scheduledMessages = saved.scheduledMessages.filter(validScheduledMessage);
+    if (Array.isArray(saved?.scheduledCommands)) {
+        scheduledCommands = saved.scheduledCommands.filter(validScheduledCommand);
+    } else if (Array.isArray(saved?.scheduledMessages)) {
+        scheduledCommands = saved.scheduledMessages.filter(validSchedule).map(({ text, seconds }) => {
+            const escaped = text.replace(/[\r\n]+/g, " ").replace(/[\\"]/g, character => "\\" + character);
+            return { text: `say "${escaped}"`, seconds };
+        });
     }
 } catch (err) {
     console.warn("Failed to load RCON settings:", err);
@@ -617,19 +622,25 @@ for (const event of ["select", "click", "keyup"]) {
     commandInput.addEventListener(event, () => updateFormatTools());
 }
 
-function validScheduledMessage(message) {
-    return typeof message?.text === "string" && message.text.trim().length > 0
-        && Number.isInteger(message.seconds) && message.seconds >= 1 && message.seconds <= 2_147_483;
+function validSchedule(entry) {
+    return typeof entry?.text === "string" && entry.text.trim().length > 0
+        && Number.isInteger(entry.seconds) && entry.seconds >= 1 && entry.seconds <= 2_147_483;
 }
 
-function addScheduledMessageRow({ text = "", seconds = 60 } = {}) {
-    const row = scheduledMessageTemplate.content.firstElementChild.cloneNode(true);
-    const messageInput = row.querySelector(".scheduled-message-text");
-    messageInput.value = text;
-    row.querySelector(".scheduled-message-interval").value = String(seconds);
-    row.querySelector(".remove-scheduled-message").addEventListener("click", () => row.remove());
-    scheduledMessageList.appendChild(row);
-    return messageInput;
+function validScheduledCommand(entry) {
+    if (!validSchedule(entry)) return false;
+    const commands = splitCommands(entry.text);
+    return commands.length > 0 && !commands.some(commandTooLong);
+}
+
+function addScheduledCommandRow({ text = "", seconds = 60 } = {}) {
+    const row = scheduledCommandTemplate.content.firstElementChild.cloneNode(true);
+    const input = row.querySelector(".scheduled-command-text");
+    input.value = text;
+    row.querySelector(".scheduled-command-interval").value = String(seconds);
+    row.querySelector(".remove-scheduled-command").addEventListener("click", () => row.remove());
+    scheduledCommandList.appendChild(row);
+    return input;
 }
 
 document.getElementById("settings").addEventListener("click", () => {
@@ -637,35 +648,35 @@ document.getElementById("settings").addEventListener("click", () => {
     startupEnabled.checked = startupSettings.enabled;
     startupInput.value = startupSettings.commands;
     hideCommandEchoesInput.checked = consoleContent.dataset.hideCommandEchoes === "true";
-    scheduledMessageList.replaceChildren();
-    for (const message of scheduledMessages) addScheduledMessageRow(message);
+    scheduledCommandList.replaceChildren();
+    for (const entry of scheduledCommands) addScheduledCommandRow(entry);
     settingsError.hidden = true;
     settingsDialog.showModal();
 });
-document.getElementById("add-scheduled-message").addEventListener("click", () => addScheduledMessageRow().focus());
+document.getElementById("add-scheduled-command").addEventListener("click", () => addScheduledCommandRow().focus());
 document.getElementById("cancel-settings").addEventListener("click", () => settingsDialog.close());
 document.getElementById("settings-form").addEventListener("submit", event => {
     event.preventDefault();
     const settings = { enabled: startupEnabled.checked, commands: startupInput.value.trim() };
-    const messages = Array.from(scheduledMessageList.children, row => ({
-        text: row.querySelector(".scheduled-message-text").value.trim(),
-        seconds: Number(row.querySelector(".scheduled-message-interval").value)
+    const entries = Array.from(scheduledCommandList.children, row => ({
+        text: row.querySelector(".scheduled-command-text").value.trim(),
+        seconds: Number(row.querySelector(".scheduled-command-interval").value)
     }));
     const commands = splitCommands(settings.commands);
     let error;
     if (settings.enabled && !commands.length) error = "Enter at least one startup command.";
     else if (commands.some(commandTooLong)) error = "A startup command is too long.";
-    else if (!messages.every(validScheduledMessage)) error = "Enter a message and a valid interval in seconds for each scheduled message.";
+    else if (!entries.every(validScheduledCommand)) error = "Enter a valid command and interval in seconds for each schedule.";
     else {
         try {
             const hideCommandEchoes = hideCommandEchoesInput.checked;
-            localStorage.setItem(settingsKey, JSON.stringify({ ...settings, hideCommandEchoes, scheduledMessages: messages }));
+            localStorage.setItem(settingsKey, JSON.stringify({ ...settings, hideCommandEchoes, scheduledCommands: entries }));
             startupSettings = settings;
             consoleContent.dataset.hideCommandEchoes = String(hideCommandEchoes);
-            if (messages.length !== scheduledMessages.length || messages.some(({ text, seconds }, index) =>
-                text !== scheduledMessages[index].text || seconds !== scheduledMessages[index].seconds)) {
-                scheduledMessages = messages;
-                startScheduledMessages();
+            if (entries.length !== scheduledCommands.length || entries.some(({ text, seconds }, index) =>
+                text !== scheduledCommands[index].text || seconds !== scheduledCommands[index].seconds)) {
+                scheduledCommands = entries;
+                startScheduledCommands();
             }
             settingsDialog.close();
             return;
@@ -823,19 +834,18 @@ function closeWebSocket() {
     if (socket) socket.close();
 }
 
-function stopScheduledMessages() {
-    for (const timer of scheduledMessageTimers) clearTimeout(timer);
-    scheduledMessageTimers = new Set();
+function stopScheduledCommands() {
+    for (const timer of scheduledCommandTimers) clearTimeout(timer);
+    scheduledCommandTimers = new Set();
 }
 
-function startScheduledMessages() {
-    stopScheduledMessages();
+function startScheduledCommands() {
+    stopScheduledCommands();
     if (!transport) return;
-    const timers = scheduledMessageTimers;
-    const isScheduled = () => timers === scheduledMessageTimers;
-    for (const { text, seconds } of scheduledMessages) {
-        const escaped = text.replace(/[\r\n]+/g, " ").replace(/[\\"]/g, character => "\\" + character);
-        const commands = splitChatMessage(escaped, true).map(part => `say "${part}"`);
+    const timers = scheduledCommandTimers;
+    const isScheduled = () => timers === scheduledCommandTimers;
+    for (const { text, seconds } of scheduledCommands) {
+        const commands = splitCommands(text);
         if (!commands.length) continue;
         const schedule = () => {
             const timer = setTimeout(async () => {
@@ -856,7 +866,7 @@ function stopTransport() {
     commandInput.disabled = true;
     updateFormatTools();
     clearTimeout(reconnectTimer);
-    stopScheduledMessages();
+    stopScheduledCommands();
     closeWebSocket();
     stopPolling();
     pendingPollCommands = 0;
@@ -917,7 +927,7 @@ async function connectPolling(attempt, probeDelay) {
                 else if (commands.length) queueCommands(commands);
             }
         }
-        startScheduledMessages();
+        startScheduledCommands();
         if (probeDelay) webSocketTimer = setTimeout(probeWebSocket, probeDelay);
         else probeWebSocket();
         while (attempt === connectionAttempt && transport === "polling") {

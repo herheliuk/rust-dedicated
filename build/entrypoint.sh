@@ -132,7 +132,7 @@ trap 'curl -fsS -X POST "http://${ADMIN_CONTAINER_NAME}:8000/docker/restart" || 
 
 echo "Downloading Carbon..."
 
-curl -vfL -- "${CARBON_URL:-https://github.com/CarbonCommunity/Carbon/releases/download/production_build/Carbon.Linux.Release.tar.gz}" \
+curl -fL -- "${CARBON_URL:-https://github.com/CarbonCommunity/Carbon/releases/download/production_build/Carbon.Linux.Release.tar.gz}" \
   | tar -xz
 
 if [ -n "${CARBON_RSM_URL:-}" ]; then
@@ -140,7 +140,7 @@ if [ -n "${CARBON_RSM_URL:-}" ]; then
   mkdir -p ./HarmonyMods
 
   rsm_path=./HarmonyMods/Carbon.Linux.Ferrite.RSM.dll
-  if ! curl -vfL -o "$rsm_path" -- "$CARBON_RSM_URL"; then
+  if ! curl -fL -o "$rsm_path" -- "$CARBON_RSM_URL"; then
     rm -f "$rsm_path"
     exit 1
   fi
